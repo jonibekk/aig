@@ -1,6 +1,6 @@
 [package]
 name = "aig-core"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Detection engine of aig: finds personal, financial and development secrets in text and request bodies and replaces them with stable tags"

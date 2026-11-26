@@ -1,6 +1,6 @@
 [package]
 name = "aiguard"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Finds personal, financial and development secrets in traffic to AI assistants and redacts them locally: local proxy, reverse proxy, or ICAP scanner behind a TLS-inspecting firewall"

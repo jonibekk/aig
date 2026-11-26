@@ -13,7 +13,7 @@ dependencies = [
 
 [[package]]
 name = "aig-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "hex",
  "hmac",
@@ -24,7 +24,7 @@ dependencies = [
 
 [[package]]
 name = "aiguard"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aig-core",
  "axum",

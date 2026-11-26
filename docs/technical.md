@@ -134,7 +134,7 @@ Run `GUARD_ICAP_LISTEN=0.0.0.0:1344 aig icap` on a server the firewall can reach
 Bump `version` in `Cargo.toml`, run `cargo build` (updates `Cargo.lock`), commit, then:
 
 ```bash
-git tag v0.6.0 && git push origin main --tags
+git tag v0.7.0 && git push origin main --tags
 ```
 
 `.github/workflows/release.yml` tests, builds aig for macOS (arm64, x86_64), Linux (x86_64, arm64, static musl) and Windows (x86_64), and publishes a GitHub Release with the binaries and `SHA256SUMS`. The install scripts always fetch the latest release.
