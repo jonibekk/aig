@@ -67,12 +67,7 @@ irm https://raw.githubusercontent.com/jonibekk/aig/main/install.ps1 | iex
 
 The installer downloads the binary for your system, verifies its checksum and sets everything up. Run the same line again to update.
 
-> [!NOTE]
-> While this repository is private, the one-line installers can't download releases. Install from source instead (needs [Rust](https://rustup.rs)):
-> ```bash
-> CARGO_NET_GIT_FETCH_WITH_CLI=true cargo install --git https://github.com/jonibekk/aig
-> aig install
-> ```
+From source instead (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/jonibekk/aig` then `aig install`.
 
 <details>
 <summary><b>What does <code>aig install</code> change on my machine?</b></summary>
