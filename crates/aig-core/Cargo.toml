@@ -1,0 +1,13 @@
+[package]
+name = "aig-core"
+version = "0.6.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "Detection engine of aig: finds personal, financial and development secrets in text and request bodies and replaces them with stable tags"
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"

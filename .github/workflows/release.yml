@@ -1,0 +1,77 @@
+# Push a tag like v0.4.0 and this builds aig for macOS, Linux and Windows,
+# then publishes a GitHub Release with the binaries and SHA256SUMS.
+# install.sh and install.ps1 download from that release.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --release --locked --workspace
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: aig-macos-arm64
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset: aig-macos-x86_64
+          # musl = one static binary that runs on any Linux distribution
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            asset: aig-linux-x86_64
+            musl: true
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+            asset: aig-linux-arm64
+            musl: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: aig-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Rename binary
+        shell: bash
+        run: |
+          src="target/${{ matrix.target }}/release/aig"
+          [ -f "$src.exe" ] && src="$src.exe"
+          mkdir -p dist
+          cp "$src" "dist/${{ matrix.asset }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/*
+
+  release:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum aig-* > SHA256SUMS && cat SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

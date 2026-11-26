@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="560" viewBox="0 0 1280 560" role="img" aria-label="AI tools send requests to aig on your machine, which masks them and forwards them to the AI provider. All other traffic goes direct and is never decrypted.">
+  <defs>
+    <marker id="teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2DD4BF"/>
+    </marker>
+    <marker id="gray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#64748B"/>
+    </marker>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+  </defs>
+  <rect width="1280" height="560" rx="24" fill="#0B1220"/>
+
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- column labels -->
+    <text x="170" y="56" text-anchor="middle" font-size="14" font-weight="700" fill="#7C8BA5" letter-spacing="1.5">YOUR TOOLS</text>
+    <text x="640" y="56" text-anchor="middle" font-size="14" font-weight="700" fill="#7C8BA5" letter-spacing="1.5">YOUR MACHINE</text>
+    <text x="1110" y="56" text-anchor="middle" font-size="14" font-weight="700" fill="#7C8BA5" letter-spacing="1.5">AI PROVIDERS</text>
+
+    <!-- tools -->
+    <g font-size="17" fill="#E2E8F0">
+      <rect x="40" y="90" width="260" height="52" rx="12" fill="#111A2E" stroke="#2A3550"/>
+      <text x="170" y="122" text-anchor="middle">Claude Code</text>
+      <rect x="40" y="160" width="260" height="52" rx="12" fill="#111A2E" stroke="#2A3550"/>
+      <text x="170" y="192" text-anchor="middle">Codex CLI</text>
+      <rect x="40" y="230" width="260" height="52" rx="12" fill="#111A2E" stroke="#2A3550"/>
+      <text x="170" y="262" text-anchor="middle">Gemini CLI</text>
+      <rect x="40" y="300" width="260" height="52" rx="12" fill="#111A2E" stroke="#2A3550"/>
+      <text x="170" y="332" text-anchor="middle">Browser (ChatGPT, Claude…)</text>
+    </g>
+
+    <!-- tools -> aig -->
+    <g fill="none" stroke="#2DD4BF" stroke-width="2.5">
+      <path d="M300 116 C380 116 380 210 456 214"/>
+      <path d="M300 186 C380 186 380 214 456 218"/>
+      <path d="M300 256 C380 256 380 222 456 222"/>
+      <path d="M300 326 C380 326 380 226 452 226" marker-end="url(#teal)"/>
+    </g>
+
+    <!-- aig box -->
+    <rect x="460" y="96" width="360" height="256" rx="18" fill="#0F1F2A" stroke="#2DD4BF" stroke-width="2"/>
+    <path d="M512 124 L540 135 V163 C540 183 528 195 512 203 C496 195 484 183 484 163 V135 Z" fill="url(#shield)"/>
+    <text x="556" y="160" font-size="30" font-weight="800" fill="#F8FAFC">aig</text>
+    <text x="556" y="186" font-size="14" fill="#7C8BA5" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">127.0.0.1:8788</text>
+    <g font-size="16" fill="#CBD5E1">
+      <circle cx="496" cy="240" r="12" fill="#134E4A"/><text x="496" y="245" text-anchor="middle" font-size="13" font-weight="700" fill="#5EEAD4">1</text>
+      <text x="518" y="245">Opens only AI-domain traffic</text>
+      <circle cx="496" cy="278" r="12" fill="#134E4A"/><text x="496" y="283" text-anchor="middle" font-size="13" font-weight="700" fill="#5EEAD4">2</text>
+      <text x="518" y="283">Masks secrets and personal data</text>
+      <circle cx="496" cy="316" r="12" fill="#134E4A"/><text x="496" y="321" text-anchor="middle" font-size="13" font-weight="700" fill="#5EEAD4">3</text>
+      <text x="518" y="321">Re-encrypts and forwards</text>
+    </g>
+
+    <!-- aig -> providers -->
+    <path d="M820 224 L966 224" fill="none" stroke="#2DD4BF" stroke-width="2.5" marker-end="url(#teal)"/>
+    <text x="893" y="210" text-anchor="middle" font-size="14" fill="#5EEAD4">masked request</text>
+
+    <!-- providers -->
+    <rect x="970" y="96" width="270" height="256" rx="18" fill="#111A2E" stroke="#2A3550"/>
+    <g font-size="15" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+      <text x="996" y="140">api.anthropic.com</text>
+      <text x="996" y="172">claude.ai</text>
+      <text x="996" y="204">api.openai.com</text>
+      <text x="996" y="236">chatgpt.com</text>
+      <text x="996" y="268">gemini.google.com</text>
+      <text x="996" y="300">api.deepseek.com</text>
+      <text x="996" y="332" fill="#7C8BA5">+ 9 more</text>
+    </g>
+
+    <!-- everything else: direct -->
+    <path d="M170 352 L170 470 L966 470" fill="none" stroke="#64748B" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#gray)"/>
+    <text x="568" y="456" text-anchor="middle" font-size="15" fill="#94A3B8">Everything else goes direct. aig never decrypts it.</text>
+    <rect x="970" y="438" width="270" height="64" rx="14" fill="#111A2E" stroke="#2A3550"/>
+    <text x="1105" y="466" text-anchor="middle" font-size="16" fill="#E2E8F0">Banking, email, GitHub…</text>
+    <text x="1105" y="489" text-anchor="middle" font-size="13" fill="#7C8BA5">original certificates, untouched</text>
+
+    <!-- CA note -->
+    <rect x="460" y="376" width="360" height="40" rx="10" fill="#111A2E" stroke="#2A3550"/>
+    <text x="640" y="401" text-anchor="middle" font-size="14" fill="#94A3B8">Its certificate is valid <tspan fill="#5EEAD4" font-weight="700">only</tspan> for AI domains</text>
+  </g>
+</svg>

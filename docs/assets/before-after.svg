@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="500" viewBox="0 0 1280 500" role="img" aria-label="Left: the prompt you type with real secrets. Right: what the AI receives, with every value masked.">
+  <defs>
+    <linearGradient id="shield" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2DD4BF"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#2DD4BF"/>
+    </marker>
+  </defs>
+  <rect width="1280" height="500" rx="24" fill="#0B1220"/>
+
+  <g font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <text x="60" y="62" font-size="15" font-weight="700" fill="#F87171" letter-spacing="1.5">WHAT YOU TYPE</text>
+    <text x="740" y="62" font-size="15" font-weight="700" fill="#2DD4BF" letter-spacing="1.5">WHAT THE AI RECEIVES</text>
+  </g>
+
+  <!-- left card -->
+  <rect x="40" y="84" width="500" height="330" rx="16" fill="#111A2E" stroke="#2A3550"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#CBD5E1" xml:space="preserve" style="white-space:pre">
+    <text x="68" y="134">Fix the login bug. Context:</text>
+    <text x="68" y="174">JWT_SECRET=<tspan fill="#F87171">hunter2-fake-secret</tspan></text>
+    <text x="68" y="214">db: postgres://app:<tspan fill="#F87171">Pa55word</tspan>@db</text>
+    <text x="68" y="254">Customer: <tspan fill="#F87171">+998 90 123 45 67</tspan></text>
+    <text x="68" y="294">PINFL <tspan fill="#F87171">31204951234567</tspan></text>
+    <text x="68" y="334">Card <tspan fill="#F87171">8600 1234 5678 9012</tspan></text>
+    <text x="68" y="374">Email <tspan fill="#F87171">ali.valiev@example.uz</tspan></text>
+  </g>
+
+  <!-- middle: aig -->
+  <line x1="552" y1="249" x2="600" y2="249" stroke="#2DD4BF" stroke-width="3"/>
+  <path d="M640 200 L676 214 V250 C676 276 660 292 640 302 C620 292 604 276 604 250 V214 Z" fill="url(#shield)"/>
+  <text x="640" y="262" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0B1220">aig</text>
+  <line x1="680" y1="249" x2="716" y2="249" stroke="#2DD4BF" stroke-width="3" marker-end="url(#arrow)"/>
+  <text x="640" y="334" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#94A3B8">on your machine</text>
+  <text x="640" y="354" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#94A3B8">~1 ms</text>
+
+  <!-- right card -->
+  <rect x="726" y="84" width="514" height="330" rx="16" fill="#0F1F2A" stroke="#1F4D52"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="16" fill="#CBD5E1" xml:space="preserve" style="white-space:pre">
+    <text x="754" y="134">Fix the login bug. Context:</text>
+    <text x="754" y="174">JWT_SECRET=<tspan fill="#5EEAD4">[REDACTED:SECRET]</tspan></text>
+    <text x="754" y="214">db: postgres://app:<tspan fill="#5EEAD4">[REDACTED:CONN_PASSWORD]</tspan>@db</text>
+    <text x="754" y="254">Customer: <tspan fill="#5EEAD4">[PHONE_9847]</tspan></text>
+    <text x="754" y="294">PINFL <tspan fill="#5EEAD4">[PINFL_1720]</tspan></text>
+    <text x="754" y="334">Card <tspan fill="#5EEAD4">[CARD:8600 12** **** 9012]</tspan></text>
+    <text x="754" y="374">Email <tspan fill="#5EEAD4">[EMAIL_5ef9]</tspan></text>
+  </g>
+
+  <text x="640" y="460" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="17" fill="#94A3B8">The same value always gets the same tag, so the AI can still reason about it. The real values never leave your machine.</text>
+</svg>

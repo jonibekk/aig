@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="640" viewBox="0 0 880 640" role="img" aria-label="Terminal showing aig status: masking on, every health check green, and counts of what was caught">
+  <rect width="880" height="640" rx="14" fill="#0D1117"/>
+  <rect width="880" height="40" rx="14" fill="#161B22"/>
+  <rect y="26" width="880" height="14" fill="#161B22"/>
+  <circle cx="24" cy="20" r="6.5" fill="#FF5F57"/>
+  <circle cx="46" cy="20" r="6.5" fill="#FEBC2E"/>
+  <circle cx="68" cy="20" r="6.5" fill="#28C840"/>
+  <text x="440" y="25" text-anchor="middle" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#7D8590">zsh — aig status</text>
+
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#C9D1D9" xml:space="preserve" style="white-space:pre">
+    <text x="28" y="74"><tspan fill="#2DD4BF">$</tspan> aig status</text>
+    <text x="28" y="110"> <tspan font-weight="700" fill="#F0F6FC">aiguard</tspan>  <tspan fill="#3FB950">●</tspan> <tspan font-weight="700" fill="#F0F6FC">masking ON</tspan>                                   <tspan fill="#7D8590">v0.6.0</tspan></text>
+    <text x="28" y="132" fill="#30363D">────────────────────────────────────────────────────────────────</text>
+    <text x="28" y="154">  <tspan fill="#3FB950">●</tspan> Daemon     running · 127.0.0.1:8788 · launchd</text>
+    <text x="28" y="176">  <tspan fill="#3FB950">●</tspan> CA         valid for 15 AI domains only · trusted by OS</text>
+    <text x="28" y="198">  <tspan fill="#3FB950">●</tspan> Browsers   routed through PAC (AI domains only)</text>
+    <text x="28" y="220">  <tspan fill="#3FB950">●</tspan> Terminal   routed (Claude Code, Codex, Gemini CLI)</text>
+    <text x="28" y="242">  <tspan fill="#3FB950">●</tspan> AI tools   2 running: 2 routed</text>
+    <text x="28" y="264">  <tspan fill="#3FB950">●</tspan> Live       api.anthropic.com is intercepted (masking active)</text>
+    <text x="28" y="286" fill="#30363D">────────────────────────────────────────────────────────────────</text>
+    <text x="28" y="308">  <tspan font-weight="700" fill="#F0F6FC">Caught since 2h ago</tspan>  <tspan fill="#7D8590">148 scanned · 23 masked · 41 values · 0 blocked</tspan></text>
+    <text x="28" y="342">    Secrets (key=value)  <tspan fill="#39C5CF">██████████████████████████</tspan>    14</text>
+    <text x="28" y="364">    Emails               <tspan fill="#39C5CF">████████████████████</tspan>          11</text>
+    <text x="28" y="386">    Phones (+998)        <tspan fill="#39C5CF">███████████████</tspan>                8</text>
+    <text x="28" y="408">    PINFL                <tspan fill="#39C5CF">███████</tspan>                        4</text>
+    <text x="28" y="430">    Cards                <tspan fill="#39C5CF">██████</tspan>                         3</text>
+    <text x="28" y="452">    Anthropic API keys   <tspan fill="#39C5CF">██</tspan>                             1</text>
+    <text x="28" y="486">  <tspan font-weight="700" fill="#F0F6FC">By AI service</tspan></text>
+    <text x="28" y="508">    api.anthropic.com    <tspan fill="#39C5CF">██████████████████████████</tspan>    33</text>
+    <text x="28" y="530">    chatgpt.com          <tspan fill="#39C5CF">██████</tspan>                         8</text>
+    <text x="28" y="564">  <tspan font-weight="700" fill="#F0F6FC">Recent</tspan></text>
+    <text x="28" y="586">    just now  api.anthropic.com    6 masked  <tspan fill="#7D8590">SECRET 1 · PHONE 1 · EMAIL 1 +3 more</tspan></text>
+    <text x="28" y="618" fill="#7D8590">  Counts only: values are never stored.  Reset: aig stats reset</text>
+  </g>
+</svg>
