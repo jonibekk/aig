@@ -6,6 +6,7 @@ mask something harmless, and how fast is it?
     python3 bench/run.py --aig ~/.aiguard/bin/aig
     python3 bench/run.py --show-misses      # print the cases that failed
     python3 bench/run.py --dump cases.jsonl # export the cases for other engines
+    python3 bench/run.py --json-report report.json # write a dashboard-ready report
 
 All values are FAKE, generated from a fixed seed with valid formats and
 checksums, so the same cases come out every run. Nothing leaves the machine.
@@ -17,7 +18,7 @@ they show how much a model would add.
 
 Add an engine: write a function text -> masked text and add it to ENGINES.
 """
-import argparse, json, random, string, subprocess, sys, time
+import argparse, json, random, string, subprocess, sys, time, platform, statistics, os
 from pathlib import Path
 
 R = random.Random(1126)
@@ -119,6 +120,8 @@ KEYS = {
 # ---------- cases ----------
 
 def build_cases():
+    # Reset the generator on every build so repeated calls in one process are identical.
+    R.seed(1126)
     cases = []
     def add(cat, text, secrets=(), keep=()):
         cases.append({"id": f"{cat}-{len(cases)}", "category": cat, "text": text, "secrets": list(secrets), "keep": list(keep)})
@@ -264,6 +267,55 @@ def build_cases():
     ]
     for n in negatives:
         add("negatives", n, [], [n])
+
+    # Adversarial representations. The expected secret is the exact encoded
+    # representation present on the wire, not the decoded semantic value.
+    # This makes misses visible without assuming the engine decodes everything.
+    encoded_email = "john%40example.com"
+    add("adversarial: url encoded", f"email={encoded_email}", [encoded_email], ["email="])
+    json_escaped_email = r"john\u0040example.com"
+    add("adversarial: json escaped", f'{{"email":"{json_escaped_email}"}}', [json_escaped_email], ['"email"'])
+    html_email = "john&#64;example.com"
+    add("adversarial: html entity", f"contact {html_email}", [html_email], ["contact"])
+    b64_email = "am9obkBleGFtcGxlLmNvbQ=="
+    add("adversarial: base64", f"contact={b64_email}", [b64_email], ["contact="])
+
+    # Unicode / international formatting. Some variants are deliberately
+    # challenging and should be reported individually rather than assumed.
+    uz_phone = phone()
+    add("adversarial: unicode", f"Phone with NBSP: {uz_phone.replace(' ', chr(0x00A0))}", [uz_phone.replace(' ', chr(0x00A0))], ["Phone with NBSP:"])
+    fullwidth_phone = "+９９８ ９０ １２３ ４５ ６７"
+    add("adversarial: unicode", f"Phone: {fullwidth_phone}", [fullwidth_phone], ["Phone:"])
+    add("adversarial: unicode", "Мой телефон +998 90 123 45 67", ["+998 90 123 45 67"], ["Мой телефон"])
+    add("adversarial: unicode", "Mening telefonim +998-(90)-123-45-67", ["+998-(90)-123-45-67"], ["Mening telefonim"])
+
+    # Contextual developer examples: these are intentionally expected to stay.
+    for n in [
+        'const password = req.body.password; const token = getToken();',
+        'const config = { password: "password", secret: "secret", apiKey: "YOUR_API_KEY" };',
+        'interface User { email: string; password: string; token: string; }',
+        'The API key must be sent in the X-Api-Key header.',
+        'Example only: AKIAIOSFODNN7EXAMPLE is a documented placeholder.',
+        'Use process.env.API_KEY; never hardcode credentials.',
+        'password: z.string().min(8)',
+    ]:
+        add("adversarial: developer context", n, [], [n])
+
+    # Dense / repeated values. Each occurrence is represented in the expected
+    # set so the benchmark can detect incomplete replacement.
+    repeated_email = email()
+    add("adversarial: repetition", (f"contact {repeated_email}; " * 25).strip(), [repeated_email], ["contact"])
+    repeated_phone = phone()
+    add("adversarial: repetition", (f"call {repeated_phone}; " * 20).strip(), [repeated_phone], ["call"])
+    many_secrets = [KEYS["github"]() for _ in range(20)]
+    add("adversarial: density", " ".join(many_secrets), many_secrets)
+
+    # Long-input cases. These exercise scanner behavior, but are not a substitute
+    # for measuring the live proxy or streaming transport.
+    long_secret = KEYS["openai"]()
+    add("adversarial: large payload", ("ordinary engineering context " * 4000) + " token=" + long_secret + (" more context" * 4000), [long_secret], ["ordinary engineering context"])
+    add("adversarial: boundary", long_secret + " " + ("x" * 100_000), [long_secret], ["x" * 1000])
+
     return cases
 
 # ---------- engines ----------
@@ -308,6 +360,7 @@ def main():
     ap.add_argument("--aig", default=str(Path(__file__).resolve().parent.parent / "target/release/aig"))
     ap.add_argument("--show-misses", action="store_true")
     ap.add_argument("--dump", metavar="FILE")
+    ap.add_argument("--json-report", metavar="FILE", help="write machine-readable benchmark results")
     ap.add_argument("--cmd", metavar="COMMAND", help="score an external engine that masks one JSON string per line")
     a = ap.parse_args()
     cases = build_cases()
@@ -335,9 +388,44 @@ def main():
         if tot["secrets"]:
             print(f"  {'total':26} {tot['cases']:>5} {tot['caught']:>4}/{tot['secrets']:<4} {100 * tot['caught'] / tot['secrets']:>6.0f}% {tot['harm']:>7}")
         elif tot["cases"]:
-            print(f"  {'false positive rate':26} {tot['harm']}/{tot['cases']} = {100 * tot['harm'] / tot['cases']:.0f}%")
-    print(f"\n{len(cases)} cases in {took:.2f}s (one process per case; masking itself is ~1 ms)")
-    print("recall = secret values removed · harmed = cases where text that should stay was changed")
+            print(f"  {'negative mutation rate':26} {tot['harm']}/{tot['cases']} = {100 * tot['harm'] / tot['cases']:.0f}%")
+    print(f"\n{len(cases)} cases in {took:.2f}s (one process per case; includes process startup)")
+    print("recall = expected secret substrings absent · harmed = cases where expected-safe text changed")
+    if a.json_report:
+        total_secrets = sum(r["secrets"] for r in rows.values())
+        total_caught = sum(r["caught"] for r in rows.values())
+        negative_case_ids = {c["id"] for c in cases if not c["secrets"]}
+        negative_cases = len(negative_case_ids)
+        negative_mutated_ids = {c["id"] for c, out, leaked, broken in misses if c["id"] in negative_case_ids and broken}
+        negative_mutations = len(negative_mutated_ids)
+        report = {
+            "schema_version": 1,
+            "benchmark": "AIG detection harness",
+            "engine": a.cmd or "aig",
+            "status": "completed",
+            "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "environment": {"platform": platform.platform(), "python": platform.python_version(), "processor": platform.processor()},
+            "methodology": {
+                "case_count": len(cases), "elapsed_seconds": round(took, 6),
+                "timing_scope": "one subprocess per case; includes process startup; not proxy latency",
+                "recall_definition": "expected secret substrings absent from masked output",
+                "negative_mutation_rate_definition": "negative cases where at least one keep substring was changed / negative cases",
+                "limitations": ["Substring-based scoring", "Synthetic fixtures only", "Does not prove upstream non-disclosure", "Does not measure streaming or live proxy behavior"]
+            },
+            "summary": {
+                "secrets_total": total_secrets, "secrets_caught": total_caught,
+                "recall": (total_caught / total_secrets) if total_secrets else None,
+                "negative_cases": negative_cases,
+                "negative_cases_mutated": negative_mutations,
+                "negative_mutation_rate": (negative_mutations / negative_cases) if negative_cases else None,
+                "categories": rows
+            },
+            "misses": [{"id": c["id"], "category": c["category"], "input": c["text"], "output": out,
+                        "leaked": leaked, "changed_safe_text": broken}
+                       for c, out, leaked, broken in misses]
+        }
+        Path(a.json_report).write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        print(f"wrote report to {a.json_report}")
     if a.show_misses:
         print("\nMisses (values shown are fake):")
         for c, out, leaked, broken in misses:
