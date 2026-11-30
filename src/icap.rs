@@ -171,6 +171,11 @@ async fn reqmod(r: &mut Reader, w: &mut OwnedWriteHalf, icap_h: &[(String, Strin
         return Ok(());
     }
     let path = url.split(&host).last().unwrap_or(url);
+    if path.starts_with("/cdn-cgi/") {
+        eprintln!("[aiguard icap #{id}] {host}{path} -> pass (bot check)");
+        unchanged(w, allow_204, &http_head, &body).await?;
+        return Ok(());
+    }
     let telemetry = crate::telemetry::is_telemetry(&host, path);
     let unreadable = || {
         header(&h, "content-encoding").is_some() || !matches!(crate::body::mask_body(&shared.guard, &ctype, &body), Outcome::Scanned { .. })

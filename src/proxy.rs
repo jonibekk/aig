@@ -81,10 +81,13 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     let host = ctx.upstream.trim_start_matches("https://").split(':').next().unwrap_or("").to_string();
     let at = format!("{} {}{} {:.1}KB", parts.method, host, parts.uri.path(), bytes.len() as f64 / 1024.0);
     let telemetry = crate::telemetry::is_telemetry(&host, parts.uri.path());
+    // Cloudflare's bot check ("verify you are human"): encoded proofs, never user
+    // content. Changing a byte of them makes the check fail and loop.
+    let bot_check = parts.uri.path().starts_with("/cdn-cgi/");
     if telemetry && crate::telemetry::blocking() {
         return dropped(st, id, &at, "telemetry blocked");
     }
-    if !bytes.is_empty() && parts.headers.contains_key(header::CONTENT_ENCODING) {
+    if !bytes.is_empty() && !bot_check && parts.headers.contains_key(header::CONTENT_ENCODING) {
         if telemetry {
             return dropped(st, id, &at, "compressed, unreadable");
         }
@@ -93,7 +96,10 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     }
 
     let mut out_body: Bytes = bytes.clone();
-    if !bytes.is_empty() {
+    if bot_check && !bytes.is_empty() {
+        eprintln!("[aiguard #{id}] {at} pass (bot check, not scanned)");
+    }
+    if !bytes.is_empty() && !bot_check {
         match crate::body::mask_body(&st.guard, &ctype, &bytes) {
             Outcome::Blocked { .. } | Outcome::Unscanned { .. } if telemetry => {
                 return dropped(st, id, &at, "unreadable");
@@ -133,9 +139,23 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
         }
         rb = rb.header(k, val);
     }
-    let resp = match rb.body(out_body).send().await {
+    // No body at all for an empty request: an empty DATA frame on a GET makes
+    // some HTTP/2 servers (Google's) reset the stream as a protocol error.
+    if !out_body.is_empty() {
+        rb = rb.body(out_body);
+    }
+    let resp = match rb.send().await {
         Ok(r) => r,
-        Err(e) => return api_error(StatusCode::BAD_GATEWAY, &format!("aiguard: upstream error: {e}")),
+        Err(e) => {
+            let mut chain = e.to_string();
+            let mut src = std::error::Error::source(&e);
+            while let Some(s) = src {
+                chain.push_str(&format!(" <- {s}"));
+                src = s.source();
+            }
+            eprintln!("[aiguard #{id}] {} {host}{} UPSTREAM ERR: {chain}", parts.method, parts.uri.path());
+            return api_error(StatusCode::BAD_GATEWAY, &format!("aiguard: upstream error: {e}"));
+        }
     };
     let status = resp.status();
     eprintln!("[aiguard #{id}] <- {} after {}ms", status.as_u16(), started.elapsed().as_millis());

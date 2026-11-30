@@ -44,7 +44,11 @@ fn load_key() -> Vec<u8> {
 /// Our own upstream client. Trusts public roots AND the OS store, so a
 /// corporate TLS-inspecting firewall in front of us is accepted.
 fn build_shared(own_listen: Option<&str>) -> Shared {
-    let mut b = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(10));
+    // Web apps answer with large headers (gemini.google.com: security policies
+    // and cookies); hyper's HTTP/2 default of 16 KB treats them as a protocol error.
+    let mut b = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .http2_max_header_list_size(256 * 1024);
     // If the shell exports HTTPS_PROXY pointing at ourselves, ignore it (no loop).
     let proxy_env = env::var("HTTPS_PROXY").or_else(|_| env::var("https_proxy")).unwrap_or_default();
     if let Some(l) = own_listen {

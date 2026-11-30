@@ -142,7 +142,7 @@ async fn handle(mut sock: TcpStream, shared: Arc<Shared>, mitm: Arc<Mitm>, liste
             ("GET", "/proxy.pac") => ("application/x-ns-proxy-autoconfig", pac(&listen), "200 OK"),
             ("GET", "/status") => (
                 "application/json",
-                serde_json::json!({"service": "aiguard", "version": env!("CARGO_PKG_VERSION"), "enabled": mitm.enabled()}).to_string(),
+                serde_json::json!({"service": "aiguard", "version": env!("CARGO_PKG_VERSION"), "enabled": mitm.enabled(), "pid": std::process::id()}).to_string(),
                 "200 OK",
             ),
             _ => ("text/plain", "aiguard: only CONNECT (HTTPS), /proxy.pac and /status\n".to_string(), "405 Method Not Allowed"),

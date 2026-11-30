@@ -405,6 +405,22 @@ mod tests {
     }
 
     #[test]
+    fn machine_tokens_pass_untouched() {
+        // Anti-forgery and session tokens look random but are not secrets the
+        // user pasted: masking them breaks sign-in (Gemini's `at`, bot checks).
+        let at = ["AJvLN6M", "x3KqP9tZ2bWv8Lm4RcYd7"].concat();
+        let form = format!("f.req=%5B%5D&at={at}%3A1796030675");
+        assert!(matches!(mask_body(&g(), "application/x-www-form-urlencoded", form.as_bytes()), Outcome::Scanned { body: None, .. }));
+        let json = format!(r#"{{"csrf":"{at}","session":"{}","prompt":"hello"}}"#, ["k8Fq2", "Lp9Xv4", "Tz7Wm3Rb"].concat());
+        assert!(matches!(mask_body(&g(), "application/json", json.as_bytes()), Outcome::Scanned { body: None, .. }));
+        // a named secret in the same request is still masked
+        let mixed = format!(r#"{{"csrf":"{at}","prompt":"{}"}}"#, secret_line());
+        let (out, _, _) = scanned(mask_body(&g(), "application/json", mixed.as_bytes()));
+        let out = String::from_utf8(out.unwrap()).unwrap();
+        assert!(out.contains(&at) && out.contains("[REDACTED:SECRET]"), "{out}");
+    }
+
+    #[test]
     fn binary_is_reported_not_scanned() {
         assert!(matches!(mask_body(&g(), "image/png", &[0x89, b'P', b'N', b'G', 0, 1, 2]), Outcome::Unscanned { .. }));
         assert!(matches!(mask_body(&g(), "multipart/form-data; boundary=x", b"--x"), Outcome::Unscanned { .. }));

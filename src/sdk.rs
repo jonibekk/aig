@@ -457,6 +457,9 @@ fn service_install(h: &Path, state: &mut Value) -> (bool, String) {
 "#
             );
             let _ = fs::write(&plist, body);
+            // unload first: `load` on an already-loaded agent does nothing,
+            // which would keep a daemon holding the previous CA key.
+            run("launchctl", &["unload", &plist.to_string_lossy()]);
             let r = run("launchctl", &["load", "-w", &plist.to_string_lossy()]);
             state["service"] = json!("launchd");
             (r.0, "launchd agent uz.aiguard (starts at login)".into())
@@ -480,7 +483,9 @@ fn service_install(h: &Path, state: &mut Value) -> (bool, String) {
                 );
                 let _ = fs::write(&unit, body);
                 run("systemctl", &["--user", "daemon-reload"]);
-                let r = run("systemctl", &["--user", "enable", "--now", "aiguard"]);
+                run("systemctl", &["--user", "daemon-reload"]);
+                run("systemctl", &["--user", "enable", "aiguard"]);
+                let r = run("systemctl", &["--user", "restart", "aiguard"]);
                 if r.0 {
                     state["service"] = json!("systemd-user");
                     return (true, "systemd user service (starts at login)".into());
@@ -506,6 +511,33 @@ fn spawn_detached(h: &Path, bin: &Path, state: &mut Value) -> (bool, String) {
         }
         Err(e) => (false, e.to_string()),
     }
+}
+
+/// Stop a running aig daemon, independent of state.json (which may be
+/// missing or stale). The service definition is left in place.
+fn service_stop() {
+    match os() {
+        "macos" => {
+            let plist = user_home().join("Library/LaunchAgents/uz.aiguard.plist");
+            if plist.exists() {
+                run("launchctl", &["unload", &plist.to_string_lossy()]);
+            }
+        }
+        "windows" => {
+            run("schtasks", &["/End", "/TN", "aiguard"]);
+            run("taskkill", &["/IM", "aig.exe", "/F"]);
+            run("taskkill", &["/IM", "aiguard.exe", "/F"]);
+        }
+        _ => {
+            run("systemctl", &["--user", "stop", "aiguard"]);
+        }
+    }
+    // A daemon started by hand or by the fallback spawner: stop by pid.
+    if let Some(pid) = daemon_status().and_then(|v| v["pid"].as_u64()) {
+        let p = pid.to_string();
+        if os() == "windows" { run("taskkill", &["/PID", &p, "/F"]); } else { run("kill", &[&p]); }
+    }
+    std::thread::sleep(Duration::from_millis(300));
 }
 
 fn service_remove(h: &Path, state: &Value) {
@@ -550,8 +582,10 @@ pub fn install() -> Result<(), BoxErr> {
     // 1. Our own copy of the binary, so the service path never changes.
     let me = std::env::current_exe()?;
     let bin = bin_path(&h);
+    // Stop whatever aig daemon runs now, whatever installed it: it holds the
+    // old CA key in memory, and the CA is replaced below.
+    service_stop();
     if me != bin {
-        service_remove(&h, &state); // an older copy may be running
         let _ = fs::copy(&me, &bin);
     }
     // Versions before the rename installed the binary as `aiguard`.
@@ -797,7 +831,6 @@ fn friendly(t: &str) -> &str {
         "GITLAB_TOKEN" => "GitLab tokens",
         "RESEND_KEY" => "Resend keys",
         "ADDRESS" => "Addresses",
-        "TOKEN" => "Random tokens",
         other => other,
     }
 }

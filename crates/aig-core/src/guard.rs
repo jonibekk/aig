@@ -24,6 +24,9 @@ pub const AI_HOSTS: &[&str] = &[
     "api.anthropic.com", "claude.ai",
     "api.openai.com", "chatgpt.com", "chat.openai.com",
     "generativelanguage.googleapis.com", "gemini.google.com",
+    // Gemini web sends the prompt over a WebChannel here, not to gemini.google.com.
+    // Only this host: the rest of clients6.google.com serves unrelated Google APIs.
+    "geminiweb-pa.clients6.google.com",
     "api.x.ai", "grok.com",
     "api.githubcopilot.com", "copilot.microsoft.com",
     "api.deepseek.com", "chat.deepseek.com",
@@ -120,8 +123,10 @@ impl Guard {
             d("ADDRESS", Kind::Tag, r"\b\d+[A-Z]?\s+(?:[A-Z][a-z]+\s+){1,3}(?i:street|st\.|avenue|ave\.|road|rd\.|boulevard|blvd\.?|lane|drive|parkway)\b"),
         ];
         detectors.extend(IDS.iter().map(|&(label, pat, check)| d(label, Kind::Id(check), pat)));
-        // Last: a long random-looking token no other rule recognised.
-        detectors.push(d("TOKEN", Kind::Secret(Some(looks_like_token)), r"\b[A-Za-z0-9]{16,}\b"));
+        // No rule for bare random-looking strings: browsers send many machine
+        // tokens (anti-forgery, bot checks, session ids) that look exactly like
+        // a pasted secret, and masking them breaks sign-in. A secret with no
+        // name and no known format needs context: the model's job.
         // Unicode-heavy patterns (addresses: any-script letters, case-insensitive
         // Cyrillic) blow up the combined automaton; they're cheap on their own,
         // so they skip the prefilter and always run.
@@ -297,22 +302,6 @@ pub fn luhn(d: &str) -> bool {
 }
 
 /// A key-shaped string with both letters and digits (not a long identifier like re_compile_pattern).
-/// A bare token: letters of both cases and digits, high character variety.
-/// Hex (hashes, ids) and long words or identifiers don't qualify.
-fn looks_like_token(s: &str) -> bool {
-    let (upper, lower, digits) = s.bytes().fold((0, 0, 0), |(u, l, d), b| {
-        (u + b.is_ascii_uppercase() as usize, l + b.is_ascii_lowercase() as usize, d + b.is_ascii_digit() as usize)
-    });
-    if upper < 2 || lower < 2 || digits < 2 || s.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return false;
-    }
-    let mut counts = [0u32; 128];
-    s.bytes().for_each(|b| counts[b as usize] += 1);
-    let n = s.len() as f64;
-    let entropy: f64 = counts.iter().filter(|&&c| c > 0).map(|&c| { let p = c as f64 / n; -p * p.log2() }).sum();
-    (s.len() >= 20 && entropy >= 4.0) || (s.len() >= 16 && entropy >= 3.9 && digits >= 3)
-}
-
 fn looks_random(s: &str) -> bool {
     s.bytes().any(|b| b.is_ascii_digit()) && s.bytes().filter(|b| b.is_ascii_uppercase()).count() >= 2
 }
@@ -403,5 +392,7 @@ mod tests {
         assert!(is_ai_host("eu.api.openai.com"));
         assert!(!is_ai_host("notopenai.com"));
         assert!(!is_ai_host("github.com"));
+        assert!(is_ai_host("geminiweb-pa.clients6.google.com"));
+        assert!(!is_ai_host("signaler-pa.clients6.google.com"));
     }
 }

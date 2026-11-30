@@ -243,15 +243,13 @@ mod tests {
     }
 
     #[test]
-    fn addresses_and_bare_tokens() {
-        let token = ["DC85dzpiFP5Pvk", "lIqW6ZVhrsbjigxDtR4eqkXfaG"].concat();
+    fn addresses_and_look_alikes() {
         for (input, want) in [
             ("Адрес: г. Ташкент, ул. Навои, д. 7, кв. 12".to_string(), "[ADDRESS_"),
             ("Самарканд, ул. Ленина, д. 15, кв. 8".to_string(), "[ADDRESS_"),
             ("Samarqand, Registon ko'chasi 5".to_string(), "[ADDRESS_"),
             ("Chilonzor tumani, 12-kvartal, 45-uy".to_string(), "[ADDRESS_"),
             ("Deliver to 221B Baker Street, London".to_string(), "[ADDRESS_"),
-            (format!("here: {token}"), "[REDACTED:TOKEN]"),
         ] {
             assert!(mask(&input).contains(want), "{input} -> {}", mask(&input));
         }
