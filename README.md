@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-2DD4BF?style=flat-square">
+  <img alt="Version 0.7.1" src="https://img.shields.io/badge/version-0.7.1-2DD4BF?style=flat-square">
   <img alt="macOS, Linux, Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-0EA5E9?style=flat-square">
   <img alt="Written in Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
   <img alt="Single binary, about 6 MB" src="https://img.shields.io/badge/binary-~6%20MB-64748B?style=flat-square">
@@ -137,7 +137,7 @@ aig runs as a small local proxy. Requests to AI services pass through it; it rea
 | Claude Code, Codex CLI, Gemini CLI | ✅ |
 | Claude Code in VS Code | ✅ (macOS: start VS Code from a terminal with `code .`) |
 | ChatGPT and Claude in the browser | ✅ (file uploads not scanned yet) |
-| Gemini in the browser | ⚠️ supported, not yet confirmed with real traffic |
+| Gemini in the browser | ✅ |
 | Desktop apps (Claude, ChatGPT) | ⚠️ if the app follows the system proxy |
 | Apps that pin their own certificates | ❌ can't be inspected; use `aig disable` if one stops connecting |
 | **macOS** 12+, **Linux** (x86_64, arm64) | ✅ tested |
