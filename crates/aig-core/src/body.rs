@@ -2,7 +2,8 @@
 //! masked, and re-encoded:
 //!
 //!   JSON                      APIs, ChatGPT, Claude Code       (nested JSON strings too)
-//!   form (x-www-form-urlencoded)  gemini.google.com (f.req holds JSON in a string)
+//!   form (x-www-form-urlencoded)  gemini.google.com (f.req holds JSON in a string;
+//!                             WebChannel req<N>___data__ holds base64 protobuf)
 //!   Protocol Buffers          claude.ai (Connect RPC), gRPC-style APIs
 //!   Connect / gRPC envelopes  streamed protobuf: 5-byte frame per message
 //!   plain text                anything else that is readable text
@@ -103,6 +104,24 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
             Some(p) => (&part[..p], &part[p + 1..]),
             None => (part, &b""[..]),
         };
+        // Gemini web's WebChannel: req0___data__=<base64 protobuf>. Decoded only
+        // for this key name, so other forms pay nothing.
+        if is_webchannel_data(k) {
+            match mask_webchannel(g, &url_decode(v), stats, scanned) {
+                Some(Some(np)) => {
+                    changed = true;
+                    out.extend_from_slice(k);
+                    out.push(b'=');
+                    out.extend_from_slice(url_encode(&np).as_bytes());
+                    continue;
+                }
+                Some(None) => {
+                    out.extend_from_slice(part);
+                    continue;
+                }
+                None => {} // not base64 protobuf: read it as text below
+            }
+        }
         let masked = String::from_utf8(url_decode(v)).ok().and_then(|text| {
             let mut val = Value::String(text);
             g.walk(&mut val, stats, scanned); // handles JSON inside the value
@@ -120,6 +139,24 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
         }
     }
     changed.then_some(out)
+}
+
+/// `req<N>___data__`, the form key Google's WebChannel puts each message in.
+fn is_webchannel_data(k: &[u8]) -> bool {
+    k.strip_prefix(b"req")
+        .and_then(|r| r.strip_suffix(b"___data__"))
+        .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
+}
+
+/// None: not base64 protobuf. Some(None): read, nothing to mask.
+/// Some(Some(b64)): masked, re-encoded.
+fn mask_webchannel(g: &Guard, v: &[u8], stats: &mut Stats, scanned: &mut usize) -> Option<Option<String>> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let raw = STANDARD.decode(v).ok()?;
+    if !parse(&raw).is_some_and(|f| !f.is_empty()) {
+        return None;
+    }
+    Some(mask_message(g, &raw, stats, scanned, 0).map(|b| STANDARD.encode(b)))
 }
 
 fn url_decode(v: &[u8]) -> Vec<u8> {
@@ -386,6 +423,31 @@ mod tests {
         let decoded = String::from_utf8(url_decode(out.trim_start_matches("f.req=").split('&').next().unwrap().as_bytes())).unwrap();
         assert!(!decoded.contains(&phone()) && decoded.contains("[PHONE_"), "{decoded}");
         assert_eq!(stats["PHONE"], 1);
+    }
+
+    #[test]
+    fn gemini_webchannel_base64_protobuf() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let prompt = format!("Repeat: {}, phone {}", secret_line(), phone());
+        // same shape as Gemini web: field 2 -> field 9 -> field 1 = prompt
+        let msg = pb_string(2, &[&[8u8, 1][..], &pb_string(9, &pb_string(1, prompt.as_bytes()))].concat());
+        let body = format!("count=1&ofs=1&req0___data__={}", url_encode(&STANDARD.encode(&msg)));
+        let (out, stats, fmt) = scanned(mask_body(&g(), "application/x-www-form-urlencoded", body.as_bytes()));
+        let out = String::from_utf8(out.unwrap()).unwrap();
+        assert_eq!(fmt, "form");
+        let v = out.strip_prefix("count=1&ofs=1&req0___data__=").unwrap();
+        let raw = STANDARD.decode(url_decode(v.as_bytes())).unwrap();
+        assert!(parse(&raw).is_some(), "still valid protobuf");
+        let text = String::from_utf8_lossy(&raw);
+        assert!(!text.contains("hunter2") && !text.contains(&phone()), "{text}");
+        assert!(text.contains("[REDACTED:SECRET]") && text.contains("[PHONE_"), "{text}");
+        assert_eq!(stats["PHONE"], 1);
+        // nothing to mask: untouched; not base64: falls back to text
+        let clean = format!("req0___data__={}", url_encode(&STANDARD.encode(pb_string(1, b"hello"))));
+        assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", clean.as_bytes())).0.is_none());
+        let plain = format!("req1___data__={}", url_encode(&secret_line()));
+        assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", plain.as_bytes())).0.is_some());
+        assert!(is_webchannel_data(b"req12___data__") && !is_webchannel_data(b"req___data__") && !is_webchannel_data(b"f.req"));
     }
 
     #[test]

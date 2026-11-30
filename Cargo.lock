@@ -15,6 +15,7 @@ dependencies = [
 name = "aig-core"
 version = "0.7.0"
 dependencies = [
+ "base64 0.22.1",
  "hex",
  "hmac",
  "regex",

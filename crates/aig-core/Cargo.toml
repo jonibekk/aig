@@ -11,3 +11,4 @@ serde_json = { version = "1", features = ["preserve_order"] }
 hmac = "0.12"
 sha2 = "0.10"
 hex = "0.4"
+base64 = "0.22"
