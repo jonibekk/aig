@@ -145,11 +145,12 @@ git tag v0.7.3 && git push origin main --tags
 1. tests, and refuses a tag that doesn't match the version in both `Cargo.toml` files;
 2. builds aig for macOS (arm64, x86_64), Linux (x86_64, arm64, static musl) and Windows (x86_64);
 3. builds `.deb` and `.rpm` packages from the Linux binaries (nfpm, pinned and checksum-verified) and publishes a GitHub Release with everything and `SHA256SUMS`;
-4. updates the package managers whose secret is set; each one without a secret is skipped with a notice:
+4. commits the Homebrew formula to `HomebrewFormula/aig.rb` on `main` with the built-in token, so Homebrew works with no setup (`brew tap jonibekk/aig https://github.com/jonibekk/aig`, then `brew install jonibekk/aig/aig`; the full name is what makes Homebrew trust the tap);
+5. updates the other package managers whose secret is set; each one without a secret is skipped with a notice:
 
 | Channel | Secret | What it does |
 |---|---|---|
-| Homebrew | `TAP_TOKEN`: a fine-grained token with *Contents: write* on `jonibekk/homebrew-tap` | renders `packaging/homebrew/aig.rb.tmpl` and pushes `Formula/aig.rb` |
+| Homebrew tap (optional) | `TAP_TOKEN`: a fine-grained token with *Contents: write* on `jonibekk/homebrew-tap` | pushes the same formula there, for the one-command `brew install jonibekk/tap/aig` |
 | crates.io | `CARGO_REGISTRY_TOKEN`: a crates.io API token with publish rights | publishes `aig-core`, then `aig-cli` (a version already there is skipped, so re-running is safe) |
 | winget | `WINGET_TOKEN`: a classic token with `public_repo`, owner has a fork of `microsoft/winget-pkgs` | opens a PR for the new version |
 

@@ -212,6 +212,10 @@ async fn main() {
         "icap" => run_icap().await,
         "auto" => run_auto().await,
         "reverse" => run_reverse().await,
+        "--version" | "-V" | "version" => {
+            println!("aig {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         "" | "help" | "-h" | "--help" => {
             println!("aig (aiguard) {}: masks secrets and personal data before they reach AI assistants\n\n\
                       \x20 install      set up this machine and enable\n\
@@ -220,7 +224,8 @@ async fn main() {
                       \x20 disable      turn masking off (pass-through)\n\
                       \x20 uninstall    remove everything, CA included\n\
                       \x20 stats reset  clear the caught counters\n\
-                      \x20 telemetry    allow | block AI apps' analytics calls\n\n\
+                      \x20 telemetry    allow | block AI apps' analytics calls\n\
+                      \x20 --version    print the version\n\n\
                       advanced: run | detect [host..] | auto | icap | reverse | scan [--content-type T] < file", env!("CARGO_PKG_VERSION"));
             Ok(())
         }

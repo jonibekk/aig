@@ -42,6 +42,6 @@ class Aig < Formula
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/aig help")
+    assert_match version.to_s, shell_output("#{bin}/aig --version")
   end
 end

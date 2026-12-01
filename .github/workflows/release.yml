@@ -2,8 +2,11 @@
 #   1. tests, and checks the tag matches the version in Cargo.toml
 #   2. builds aig for macOS, Linux and Windows
 #   3. publishes a GitHub Release: the binaries, .deb and .rpm packages, SHA256SUMS
-#   4. updates the package managers, each only once its secret is set:
-#        Homebrew tap   TAP_TOKEN              (push access to jonibekk/homebrew-tap)
+#   4. commits the Homebrew formula to HomebrewFormula/aig.rb on main (no secret:
+#      the built-in token can push to this repo), so this works with no setup:
+#        brew tap jonibekk/aig https://github.com/jonibekk/aig && brew install jonibekk/aig/aig
+#   5. updates the other package managers, each only once its secret is set:
+#        Homebrew tap   TAP_TOKEN              (optional: jonibekk/homebrew-tap, one-command install)
 #        crates.io      CARGO_REGISTRY_TOKEN   (publishes aig-core, then aig-cli)
 #        winget         WINGET_TOKEN           (opens a PR to microsoft/winget-pkgs)
 # install.sh and install.ps1 download from the release too.
@@ -105,14 +108,35 @@ jobs:
           files: dist/*
           generate_release_notes: true
 
-  homebrew:
+  formula:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Commit HomebrewFormula/aig.rb to main
+        run: |
+          curl -fsSL -o /tmp/SHA256SUMS "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
+          packaging/render.sh "$GITHUB_REF_NAME" /tmp/SHA256SUMS /tmp/render
+          mkdir -p HomebrewFormula
+          cp /tmp/render/aig.rb HomebrewFormula/aig.rb
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add HomebrewFormula/aig.rb
+          git diff --cached --quiet && exit 0
+          git commit -m "Homebrew formula for aig ${GITHUB_REF_NAME#v}"
+          # main may have moved since checkout: rebase once and retry
+          git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
+
+  homebrew-tap:
     needs: release
     runs-on: ubuntu-latest
     env:
       TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
     steps:
       - if: env.TAP_TOKEN == ''
-        run: echo "::notice::TAP_TOKEN is not set, so the Homebrew tap was not updated"
+        run: echo "::notice::TAP_TOKEN is not set, so the optional jonibekk/homebrew-tap was not updated (HomebrewFormula/ in this repo was)"
       - if: env.TAP_TOKEN != ''
         uses: actions/checkout@v4
       - if: env.TAP_TOKEN != ''

@@ -59,7 +59,8 @@ Install the `aig` command with your package manager, then run `aig install` once
 **macOS and Linux** ([Homebrew](https://brew.sh))
 
 ```bash
-brew install jonibekk/tap/aig
+brew tap jonibekk/aig https://github.com/jonibekk/aig
+brew install jonibekk/aig/aig
 aig install
 ```
 
