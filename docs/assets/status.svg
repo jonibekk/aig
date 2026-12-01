@@ -9,7 +9,7 @@
 
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" fill="#C9D1D9" xml:space="preserve" style="white-space:pre">
     <text x="28" y="74"><tspan fill="#2DD4BF">$</tspan> aig status</text>
-    <text x="28" y="110"> <tspan font-weight="700" fill="#F0F6FC">aiguard</tspan>  <tspan fill="#3FB950">●</tspan> <tspan font-weight="700" fill="#F0F6FC">masking ON</tspan>                                   <tspan fill="#7D8590">v0.7.1</tspan></text>
+    <text x="28" y="110"> <tspan font-weight="700" fill="#F0F6FC">aiguard</tspan>  <tspan fill="#3FB950">●</tspan> <tspan font-weight="700" fill="#F0F6FC">masking ON</tspan>                                   <tspan fill="#7D8590">v0.7.2</tspan></text>
     <text x="28" y="132" fill="#30363D">────────────────────────────────────────────────────────────────</text>
     <text x="28" y="154">  <tspan fill="#3FB950">●</tspan> Daemon     running · 127.0.0.1:8788 · launchd</text>
     <text x="28" y="176">  <tspan fill="#3FB950">●</tspan> CA         valid for 15 AI domains only · trusted by OS</text>

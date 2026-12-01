@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.7.1" src="https://img.shields.io/badge/version-0.7.1-2DD4BF?style=flat-square">
+  <img alt="Version 0.7.2" src="https://img.shields.io/badge/version-0.7.2-2DD4BF?style=flat-square">
   <img alt="macOS, Linux, Windows" src="https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-0EA5E9?style=flat-square">
   <img alt="Written in Rust" src="https://img.shields.io/badge/built%20with-Rust-B7410E?style=flat-square&logo=rust&logoColor=white">
   <img alt="Single binary, about 6 MB" src="https://img.shields.io/badge/binary-~6%20MB-64748B?style=flat-square">
