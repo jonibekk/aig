@@ -2,7 +2,7 @@
 # Published as aig-cli (`aig` and `aiguard` are taken on crates.io). The command
 # is `aig`; the product, ~/.aiguard and the service keep the name aiguard.
 name = "aig-cli"
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Finds personal, financial and development secrets in traffic to AI assistants and redacts them locally: local proxy, reverse proxy, or ICAP scanner behind a TLS-inspecting firewall"
@@ -18,7 +18,7 @@ name = "aig"
 path = "src/main.rs"
 
 [dependencies]
-aig-core = { path = "crates/aig-core", version = "0.7.2" }
+aig-core = { path = "crates/aig-core", version = "0.7.3" }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream", "http2"] }
