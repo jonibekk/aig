@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+PackageIdentifier: jonibekk.aig
+PackageVersion: @VERSION@
+InstallerType: portable
+Commands:
+  - aig
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/jonibekk/aig/releases/download/v@VERSION@/aig-windows-x86_64.exe
+    InstallerSha256: @SHA_WINDOWS_X86_64_UPPER@
+ManifestType: installer
+ManifestVersion: 1.6.0

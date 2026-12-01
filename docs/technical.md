@@ -134,10 +134,34 @@ Run `GUARD_ICAP_LISTEN=0.0.0.0:1344 aig icap` on a server the firewall can reach
 
 ## Releasing (maintainer)
 
-Bump `version` in `Cargo.toml`, run `cargo build` (updates `Cargo.lock`), commit, then:
+Bump `version` in `Cargo.toml` and `crates/aig-core/Cargo.toml` (and the `aig-core` dependency's `version` in `Cargo.toml`), run `cargo build` (updates `Cargo.lock`), commit, then:
 
 ```bash
-git tag v0.7.0 && git push origin main --tags
+git tag v0.7.3 && git push origin main --tags
 ```
 
-`.github/workflows/release.yml` tests, builds aig for macOS (arm64, x86_64), Linux (x86_64, arm64, static musl) and Windows (x86_64), and publishes a GitHub Release with the binaries and `SHA256SUMS`. The install scripts always fetch the latest release.
+`.github/workflows/release.yml` then:
+
+1. tests, and refuses a tag that doesn't match the version in both `Cargo.toml` files;
+2. builds aig for macOS (arm64, x86_64), Linux (x86_64, arm64, static musl) and Windows (x86_64);
+3. builds `.deb` and `.rpm` packages from the Linux binaries (nfpm, pinned and checksum-verified) and publishes a GitHub Release with everything and `SHA256SUMS`;
+4. updates the package managers whose secret is set; each one without a secret is skipped with a notice:
+
+| Channel | Secret | What it does |
+|---|---|---|
+| Homebrew | `TAP_TOKEN`: a fine-grained token with *Contents: write* on `jonibekk/homebrew-tap` | renders `packaging/homebrew/aig.rb.tmpl` and pushes `Formula/aig.rb` |
+| crates.io | `CARGO_REGISTRY_TOKEN`: a crates.io API token with publish rights | publishes `aig-core`, then `aig-cli` (a version already there is skipped, so re-running is safe) |
+| winget | `WINGET_TOKEN`: a classic token with `public_repo`, owner has a fork of `microsoft/winget-pkgs` | opens a PR for the new version |
+
+Package files live in `packaging/`. `packaging/render.sh <version> <SHA256SUMS> <out>` renders all of them from a release's checksums.
+
+**First winget submission (once, by hand).** The automation can only update a package that already exists in winget. After the first release that has the workflow:
+
+```bash
+curl -fsSLO https://github.com/jonibekk/aig/releases/download/v0.7.3/SHA256SUMS
+packaging/render.sh v0.7.3 SHA256SUMS out
+```
+
+Copy `out/winget/*.yaml` to `manifests/j/jonibekk/aig/0.7.3/` in your fork of `microsoft/winget-pkgs` and open a PR. Once Microsoft merges it, later releases are submitted by the workflow.
+
+The crate is published as `aig-cli` because `aig` and `aiguard` are taken on crates.io; the command is still `aig`.

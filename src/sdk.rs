@@ -174,6 +174,45 @@ fn ca_trusted() -> Option<bool> {
     }
 }
 
+/// Whether the existing CA can stay: its key is there, it allows exactly the
+/// current AI host list, and it has more than 30 days left.
+fn ca_reusable(h: &Path) -> bool {
+    if !h.join("ca.key").exists() {
+        return false;
+    }
+    let Ok(pem) = fs::read(h.join("ca.pem")) else { return false };
+    let Ok((_, p)) = x509_parser::pem::parse_x509_pem(&pem) else { return false };
+    let Ok(cert) = p.parse_x509() else { return false };
+    let mut allowed: Vec<String> = match cert.name_constraints() {
+        Ok(Some(nc)) => nc
+            .value
+            .permitted_subtrees
+            .iter()
+            .flatten()
+            .filter_map(|s| match &s.base {
+                x509_parser::extensions::GeneralName::DNSName(d) => Some(d.to_ascii_lowercase()),
+                _ => None,
+            })
+            .collect(),
+        _ => return false,
+    };
+    let mut want = ai_host_list();
+    allowed.sort();
+    want.sort();
+    let days_left = (cert.validity().not_after.timestamp() - time::OffsetDateTime::now_utc().unix_timestamp()) / 86_400;
+    allowed == want && days_left > 30
+}
+
+/// "aig was updated" notice: this binary is newer than the running daemon
+/// (a package manager upgraded it, and `aig install` hasn't restarted the service yet).
+pub fn update_notice() -> Option<String> {
+    let running = daemon_status()?["version"].as_str()?.to_string();
+    let v = |s: &str| s.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    (v(env!("CARGO_PKG_VERSION")) > v(&running)).then(|| {
+        format!("aig was updated to v{} but the service still runs v{running}: run `aig install` to restart it on the new version (your certificate is kept).", env!("CARGO_PKG_VERSION"))
+    })
+}
+
 /// How many DNS names the CA's name constraints allow (None = unconstrained).
 fn ca_constraint_count(ca: &Path) -> Option<usize> {
     let pem = fs::read(ca).ok()?;
@@ -600,13 +639,19 @@ pub fn install() -> Result<(), BoxErr> {
         chmod600(&key);
     }
 
-    // 3. A fresh CA, valid only for AI domains.
-    let _ = untrust_ca();
-    let _ = fs::remove_file(h.join("ca.pem"));
-    let _ = fs::remove_file(h.join("ca.key"));
+    // 3. The CA, valid only for AI domains. An upgrade keeps the existing one
+    //    (no new keychain prompt) unless the AI host list changed, it is close
+    //    to expiry, or `--new-ca` asks for a fresh one.
+    let reuse = !std::env::args().any(|a| a == "--new-ca") && ca_reusable(&h);
+    if !reuse {
+        let _ = untrust_ca();
+        let _ = fs::remove_file(h.join("ca.pem"));
+        let _ = fs::remove_file(h.join("ca.key"));
+    }
     let m = crate::mitm::load_or_create(&h)?;
     let n = ca_constraint_count(&m.ca_path).unwrap_or(0);
-    step(n > 0, "CA created", &format!("valid only for {n} AI domains (name constraints); key is chmod 600"));
+    let what = if reuse { "CA kept" } else { "CA created" };
+    step(n > 0, what, &format!("valid only for {n} AI domains (name constraints); key is chmod 600"));
 
     // 4. Keep the user's existing setup working: their proxy becomes our upstream,
     //    their extra Node CA stays trusted next to ours.
@@ -631,8 +676,9 @@ pub fn install() -> Result<(), BoxErr> {
     }
     fs::write(h.join("node-ca.pem"), bundle)?;
 
-    // 5. OS trust store (browsers, desktop apps).
-    let (ok, d) = trust_ca(&m.ca_path);
+    // 5. OS trust store (browsers, desktop apps). A kept CA that is already
+    //    trusted is left as it is.
+    let (ok, d) = if reuse && ca_trusted() == Some(true) { (true, "already trusted".into()) } else { trust_ca(&m.ca_path) };
     step(ok, "CA trusted by the OS", &d);
 
     // 6. CLI routing.
@@ -875,6 +921,9 @@ pub async fn status() -> Result<(), BoxErr> {
         return Ok(());
     }
 
+    if let Some(n) = update_notice() {
+        println!("  {}\n", ui.c("33", &n));
+    }
     match &d {
         Some(_) => ui.row("Daemon", 0, &format!("running · {} · {}", listen(), state["service"].as_str().unwrap_or("?"))),
         None => ui.row("Daemon", 2, &format!("not running on {} · try `aig install` again", listen())),
@@ -1043,5 +1092,45 @@ async fn live_check(h: &Path) -> String {
         Ok(true) => "api.anthropic.com is intercepted with the aiguard CA (masking active)".into(),
         Ok(false) => "api.anthropic.com is passed through untouched (not decrypted)".into(),
         Err(e) => format!("could not check: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("aig-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn an_upgrade_keeps_a_ca_that_still_fits() {
+        let d = tmp("ca-keep");
+        crate::mitm::load_or_create(&d).unwrap();
+        assert!(ca_reusable(&d), "fresh CA for the current host list is kept");
+        fs::remove_file(d.join("ca.key")).unwrap();
+        assert!(!ca_reusable(&d), "no key, no reuse");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_ca_for_another_host_list_is_replaced() {
+        use rcgen::{BasicConstraints, CertificateParams, GeneralSubtree, IsCa, KeyPair, NameConstraints};
+        let d = tmp("ca-old");
+        fs::create_dir_all(&d).unwrap();
+        // like a CA from before a host was added (v0.7.0: no Gemini WebChannel host)
+        let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
+        p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+        p.name_constraints = Some(NameConstraints {
+            permitted_subtrees: ai_host_list().into_iter().skip(1).map(GeneralSubtree::DnsName).collect(),
+            excluded_subtrees: vec![],
+        });
+        let key = KeyPair::generate().unwrap();
+        fs::write(d.join("ca.pem"), p.self_signed(&key).unwrap().pem()).unwrap();
+        fs::write(d.join("ca.key"), key.serialize_pem()).unwrap();
+        assert!(!ca_reusable(&d));
+        let _ = fs::remove_dir_all(&d);
     }
 }

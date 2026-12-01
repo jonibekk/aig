@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: jonibekk.aig
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: jonibekk
+PublisherUrl: https://github.com/jonibekk
+PackageName: aig
+PackageUrl: https://github.com/jonibekk/aig
+License: AGPL-3.0-only
+LicenseUrl: https://github.com/jonibekk/aig/blob/main/LICENSE
+ShortDescription: Masks secrets and personal data before they reach AI tools.
+Description: |-
+  aig runs a small local proxy that finds personal data, financial data and developer secrets in requests to AI tools (Claude Code, Codex, Gemini CLI, ChatGPT and Claude in the browser) and replaces them with tags before they leave the machine. Run `aig install` once after installing.
+Tags:
+  - ai
+  - privacy
+  - redaction
+  - secrets
+  - proxy
+ReleaseNotesUrl: https://github.com/jonibekk/aig/releases/tag/v@VERSION@
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

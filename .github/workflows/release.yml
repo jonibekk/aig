@@ -1,6 +1,12 @@
-# Push a tag like v0.4.0 and this builds aig for macOS, Linux and Windows,
-# then publishes a GitHub Release with the binaries and SHA256SUMS.
-# install.sh and install.ps1 download from that release.
+# Push a tag like v0.7.3 and this:
+#   1. tests, and checks the tag matches the version in Cargo.toml
+#   2. builds aig for macOS, Linux and Windows
+#   3. publishes a GitHub Release: the binaries, .deb and .rpm packages, SHA256SUMS
+#   4. updates the package managers, each only once its secret is set:
+#        Homebrew tap   TAP_TOKEN              (push access to jonibekk/homebrew-tap)
+#        crates.io      CARGO_REGISTRY_TOKEN   (publishes aig-core, then aig-cli)
+#        winget         WINGET_TOKEN           (opens a PR to microsoft/winget-pkgs)
+# install.sh and install.ps1 download from the release too.
 name: release
 
 on:
@@ -15,6 +21,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Tag matches the version in Cargo.toml
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          for f in Cargo.toml crates/aig-core/Cargo.toml; do
+            grep -q "^version = \"$v\"$" "$f" || { echo "::error::$f is not version $v"; exit 1; }
+          done
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release --locked --workspace
 
@@ -66,12 +78,91 @@ jobs:
     needs: [test, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - run: cd dist && sha256sum aig-* > SHA256SUMS && cat SHA256SUMS
+      - name: Linux packages (.deb, .rpm)
+        run: |
+          V=2.49.0
+          base="https://github.com/goreleaser/nfpm/releases/download/v$V"
+          curl -fsSL -o /tmp/nfpm.tar.gz "$base/nfpm_${V}_Linux_x86_64.tar.gz"
+          curl -fsSL -o /tmp/nfpm-checksums.txt "$base/checksums.txt"
+          (cd /tmp && grep " nfpm_${V}_Linux_x86_64.tar.gz$" nfpm-checksums.txt | sed 's/nfpm_.*/nfpm.tar.gz/' | sha256sum -c -)
+          tar xzf /tmp/nfpm.tar.gz -C /tmp nfpm
+          (cd dist && sha256sum aig-* > /tmp/binaries.sha256)
+          cp /tmp/binaries.sha256 dist/.binaries.sha256
+          packaging/render.sh "$GITHUB_REF_NAME" dist/.binaries.sha256 /tmp/render
+          rm dist/.binaries.sha256
+          for arch in amd64 arm64; do
+            for p in deb rpm; do /tmp/nfpm package --config "/tmp/render/nfpm-$arch.yaml" --packager "$p" --target dist/; done
+          done
+          ls -la dist
+      - run: cd dist && sha256sum aig* > SHA256SUMS && cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*
           generate_release_notes: true
+
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+    steps:
+      - if: env.TAP_TOKEN == ''
+        run: echo "::notice::TAP_TOKEN is not set, so the Homebrew tap was not updated"
+      - if: env.TAP_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.TAP_TOKEN != ''
+        name: Update Formula/aig.rb in jonibekk/homebrew-tap
+        run: |
+          curl -fsSL -o /tmp/SHA256SUMS "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/SHA256SUMS"
+          packaging/render.sh "$GITHUB_REF_NAME" /tmp/SHA256SUMS /tmp/render
+          git clone --depth 1 "https://x-access-token:$TAP_TOKEN@github.com/jonibekk/homebrew-tap.git" /tmp/tap
+          mkdir -p /tmp/tap/Formula
+          cp /tmp/render/aig.rb /tmp/tap/Formula/aig.rb
+          cd /tmp/tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/aig.rb
+          git diff --cached --quiet || git commit -m "aig ${GITHUB_REF_NAME#v}"
+          git push
+
+  crates:
+    needs: release
+    runs-on: ubuntu-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - if: env.CARGO_REGISTRY_TOKEN == ''
+        run: echo "::notice::CARGO_REGISTRY_TOKEN is not set, so nothing was published to crates.io"
+      - if: env.CARGO_REGISTRY_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.CARGO_REGISTRY_TOKEN != ''
+        uses: dtolnay/rust-toolchain@stable
+      - if: env.CARGO_REGISTRY_TOKEN != ''
+        name: Publish aig-core, then aig-cli (skips a version already published)
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          published() { curl -fsS -A "aig release (github.com/jonibekk/aig)" "https://crates.io/api/v1/crates/$1/$v" >/dev/null 2>&1; }
+          published aig-core || cargo publish --locked -p aig-core
+          published aig-cli || cargo publish --locked -p aig-cli
+
+  winget:
+    needs: release
+    runs-on: windows-latest
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+    steps:
+      - if: env.WINGET_TOKEN == ''
+        run: echo "::notice::WINGET_TOKEN is not set, so no winget PR was opened"
+      # Needs jonibekk.aig to exist in winget-pkgs already: the first version
+      # is submitted by hand (see docs/technical.md, Releasing).
+      - if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: jonibekk.aig
+          installers-regex: 'aig-windows-x86_64\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

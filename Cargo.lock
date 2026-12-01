@@ -12,20 +12,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "aig-core"
-version = "0.7.2"
-dependencies = [
- "base64 0.22.1",
- "hex",
- "hmac",
- "memchr",
- "regex",
- "serde_json",
- "sha2",
-]
-
-[[package]]
-name = "aiguard"
+name = "aig-cli"
 version = "0.7.2"
 dependencies = [
  "aig-core",
@@ -49,6 +36,19 @@ dependencies = [
  "tokio-rustls",
  "webpki-roots 0.26.11",
  "x509-parser",
+]
+
+[[package]]
+name = "aig-core"
+version = "0.7.2"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "hmac",
+ "memchr",
+ "regex",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]

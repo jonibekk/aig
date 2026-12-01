@@ -1,0 +1,20 @@
+# Rendered by packaging/render.sh: one .deb and one .rpm per CPU, wrapping the
+# same static binary the release ships.
+name: aig
+arch: "@ARCH@"
+platform: linux
+version: "@VERSION@"
+section: utils
+priority: optional
+maintainer: "aig <https://github.com/jonibekk/aig/issues>"
+description: |
+  Masks secrets and personal data before they reach AI tools.
+  Run `aig install` once after installing to set up the certificate,
+  proxy routing and background service.
+homepage: https://github.com/jonibekk/aig
+license: AGPL-3.0-only
+contents:
+  - src: "@BINARY@"
+    dst: /usr/bin/aig
+    file_info:
+      mode: 0755

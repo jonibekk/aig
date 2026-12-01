@@ -4,6 +4,10 @@ version = "0.7.2"
 edition = "2021"
 license = "AGPL-3.0-only"
 description = "Detection engine of aig: finds personal, financial and development secrets in text and request bodies and replaces them with stable tags"
+repository = "https://github.com/jonibekk/aig"
+readme = "README.md"
+keywords = ["redaction", "pii", "secrets", "dlp", "ai"]
+categories = ["text-processing", "parser-implementations"]
 
 [dependencies]
 regex = "1"

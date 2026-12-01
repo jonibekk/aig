@@ -54,10 +54,27 @@ Names and other data no pattern can describe are caught by a local model in [aig
 
 ## Install
 
-**macOS and Linux**
+Install the `aig` command with your package manager, then run `aig install` once. It sets up the certificate, routing and background service.
+
+**macOS and Linux** ([Homebrew](https://brew.sh))
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jonibekk/aig/main/install.sh | sh
+brew install jonibekk/tap/aig
+aig install
+```
+
+**Debian, Ubuntu, Fedora, RHEL**: download the `.deb` or `.rpm` for your CPU from the [latest release](https://github.com/jonibekk/aig/releases/latest), then:
+
+```bash
+sudo apt install ./aig_*_amd64.deb      # Fedora/RHEL: sudo dnf install ./aig-*.x86_64.rpm
+aig install
+```
+
+**Any system with [Rust](https://rustup.rs)**
+
+```bash
+cargo install aig-cli
+aig install
 ```
 
 **Windows** (PowerShell, as a normal user)
@@ -66,9 +83,9 @@ curl -fsSL https://raw.githubusercontent.com/jonibekk/aig/main/install.sh | sh
 irm https://raw.githubusercontent.com/jonibekk/aig/main/install.ps1 | iex
 ```
 
-The installer downloads the binary for your system, verifies its checksum and sets everything up. Run the same line again to update.
+**Without a package manager** (macOS and Linux): `curl -fsSL https://raw.githubusercontent.com/jonibekk/aig/main/install.sh | sh` downloads the binary, verifies its checksum and runs `aig install` for you.
 
-From source instead (needs [Rust](https://rustup.rs)): `cargo install --git https://github.com/jonibekk/aig` then `aig install`.
+**Updating:** upgrade with the same tool (`brew upgrade aig`, `cargo install aig-cli`, a newer `.deb`), then run `aig install` again to restart the service on the new version. Your certificate is kept, and `aig status` reminds you if you forget.
 
 <details>
 <summary><b>What does <code>aig install</code> change on my machine?</b></summary>
