@@ -66,6 +66,9 @@ fn dropped(st: &Shared, id: u64, at: &str, why: &str) -> Response {
 pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     let st = &ctx.shared;
     let id = st.next_id();
+    if crate::ws::is_upgrade(req.headers()) {
+        return crate::ws::tunnel(st, id, &ctx.upstream, req).await;
+    }
     let started = Instant::now();
     let (parts, body) = req.into_parts();
     let path_q = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/").to_string();
@@ -96,7 +99,11 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     }
 
     let mut out_body: Bytes = bytes.clone();
-    if bot_check && !bytes.is_empty() {
+    if bytes.is_empty() {
+        // GETs and other bodyless requests: nothing to scan, but log them so a
+        // failing status further down can be traced to its request.
+        eprintln!("[aiguard #{id}] {at} (no body)");
+    } else if bot_check {
         eprintln!("[aiguard #{id}] {at} pass (bot check, not scanned)");
     }
     if !bytes.is_empty() && !bot_check {

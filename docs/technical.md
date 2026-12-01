@@ -126,7 +126,9 @@ Run `GUARD_ICAP_LISTEN=0.0.0.0:1344 aig icap` on a server the firewall can reach
 - **Regex false positives**: 14-digit numbers starting with 1–6 look like a PINFL. Run `GUARD_MODE=audit` on real traffic first.
 - **Encoded values** (`%40`, `&#64;`, `\u0040`, base64, full-width digits, NBSP) are decoded into a copy and checked; the encoded original is replaced. A value deliberately split across fields or messages isn't reassembled. `aig scan --content-type application/json < body.json` runs a whole request body through the proxy's path.
 - **The MITM only handles `CONNECT`.** A plain-HTTP proxy request gets a 405. Tunnels to non-AI hosts go via the upstream `HTTPS_PROXY` if one is set.
-- **Web chat apps** (chatgpt.com, claude.ai) mostly send JSON and get scanned generically. WebSocket traffic and file uploads aren't inspected yet.
+- **Web chat apps** (chatgpt.com, claude.ai) mostly send JSON and get scanned generically. File uploads aren't inspected yet.
+- **WebSockets pass through but aren't scanned.** An upgrade to an AI host is tunnelled to the real server byte for byte, so features that use one keep working; each connection is logged as `WEBSOCKET … messages not scanned`.
+- **The app's own credentials are left alone.** JSON and form fields named like a token, session, CSRF or auth value aren't masked, except for vendor key formats (`sk-ant-`, `ghp_`, `AKIA`…), which no AI site uses for its own session.
 - **Pinned apps** may refuse the aiguard CA. Test each one (Cursor, Copilot, desktop apps).
 - **Not tested on a real FortiGate.** Squid speaks the same ICAP protocol, but test preview size, keep-alive and the failure mode on the real box.
 

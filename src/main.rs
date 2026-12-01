@@ -19,6 +19,7 @@ mod proxy;
 mod sdk;
 mod stats;
 mod telemetry;
+mod ws;
 
 use aig_core::guard::{fmt_stats, Guard, Stats};
 use aig_core::{body, guard};

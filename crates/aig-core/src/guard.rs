@@ -90,6 +90,38 @@ pub struct Guard {
 /// 16+ base64 characters. JWTs and known keys are masked before this runs.
 const B64_RUN: &str = r"[A-Za-z0-9+/]{16,}={0,2}";
 
+/// Formats no AI site uses for its own session: found in a credential field,
+/// they were pasted by a person, so they are masked there too.
+const VENDOR_KEYS: &[&str] = &[
+    "PRIVATE_KEY", "ANTHROPIC_KEY", "OPENAI_KEY", "AWS_KEY", "GITHUB_TOKEN", "GITLAB_TOKEN",
+    "STRIPE_KEY", "SLACK_TOKEN", "SENDGRID_KEY", "NPM_TOKEN", "RESEND_KEY",
+];
+
+#[derive(PartialEq)]
+enum Field {
+    /// The app's own credentials (token, csrf, session...): only vendor keys are masked.
+    Auth,
+    /// Named as a secret (password, api_key...): in pasted JSON, the value is masked.
+    Secret,
+    Other,
+}
+
+fn field_kind(key: &str) -> Field {
+    let n: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let auth = n.contains("token") || n.contains("session") || n.contains("sentinel") || n.starts_with("csrf")
+        || n.starts_with("xsrf") || n.starts_with("authoriz") || n == "auth" || n == "nonce";
+    let secret = n.contains("password") || n.contains("passwd") || n.contains("passphrase") || n.ends_with("pwd")
+        || n.contains("secret") || n.contains("credential") || n.ends_with("apikey") || n.ends_with("privatekey")
+        || n == "key" || (n.ends_with("pass") && n.len() > 4);
+    if auth {
+        Field::Auth
+    } else if secret {
+        Field::Secret
+    } else {
+        Field::Other
+    }
+}
+
 const SKIP_KEYS: &[&str] = &[
     "signature", "id", "tool_use_id", "model", "type", "role",
     "media_type", "cache_control", "tools", "stop_sequences",
@@ -116,7 +148,11 @@ impl Guard {
             d("RESEND_KEY", Kind::Secret(Some(looks_random)), r"\bre_[A-Za-z0-9_]{20,}"),
             d("JWT", Kind::Secret(None), r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
             d("CONN_PASSWORD", Kind::Assign, r"\b([a-z][a-z0-9+.\-]*://[^\s:/@]+)(:)([^\s@/]{3,})@"),
-            d("SECRET", Kind::Assign, r#"(?i)\b([A-Za-z0-9_]*?(?:password|passwd|passphrase|pwd|secret[A-Za-z0-9_]*|token|credentials?|[_-]?key|[_-]pass|(?-i:[a-z]Pass)))(["']?\s*[:=]\s*["']?)([^\s"'`,;]{6,})"#),
+            // The value may contain `&` (passwords do), but not a following
+            // `&name=` parameter: a `&` segment with an `=` in it ends the value.
+            // The trailing delimiter is matched (and kept) so the engine can't
+            // stop in the middle of such a segment.
+            d("SECRET", Kind::Assign, r#"(?i)\b([A-Za-z0-9_]*?(?:password|passwd|passphrase|pwd|secret[A-Za-z0-9_]*|token|credentials?|[_-]?key|[_-]pass|(?-i:[a-z]Pass)))(["']?\s*[:=]\s*["']?)([^\s"'`,;&]+(?:&[^\s"'`,;&=]+)*)(?:[\s"'`,;&]|$)"#),
             d("EMAIL", Kind::Tag, r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
             d("CARD", Kind::Card, r"\b\d{4}[ \-]?\d{4}[ \-]?\d{4}[ \-]?\d{4}\b"),
             d("PHONE", Kind::Tag, r"(?:\+998|\b998)[ \-]?\(?\d{2}\)?[ \-]?\d{3}[ \-]?\d{2}[ \-]?\d{2}\b"),
@@ -202,7 +238,7 @@ impl Guard {
                 (luhn(&d) || uz).then(|| all(format!("[CARD:{} {}** **** {}]", &d[0..4], &d[4..6], &d[12..16])))
             }
             Kind::Assign => {
-                if self.looks_like_code(&c[3]) {
+                if c[3].len() < 6 || self.looks_like_code(&c[3]) {
                     return None;
                 }
                 let v = c.get(3).unwrap();
@@ -245,9 +281,18 @@ impl Guard {
     }
 
     fn redact_rules_with(&self, s: &str, candidates: &regex::SetMatches, stats: &mut Stats) -> Option<String> {
+        self.run_rules(s, |i, det| candidates.matched(i) || det.label == "ADDRESS", stats)
+    }
+
+    /// Only the vendor key formats (for a credential field's value).
+    fn redact_vendor(&self, s: &str, stats: &mut Stats) -> Option<String> {
+        self.run_rules(s, |_, det| VENDOR_KEYS.contains(&det.label), stats)
+    }
+
+    fn run_rules(&self, s: &str, pick: impl Fn(usize, &Rule) -> bool, stats: &mut Stats) -> Option<String> {
         let mut cur: Option<String> = None;
         for (i, det) in self.detectors.iter().enumerate() {
-            if !candidates.matched(i) && det.label != "ADDRESS" {
+            if !pick(i, det) {
                 continue;
             }
             let text = cur.as_deref().unwrap_or(s);
@@ -380,27 +425,67 @@ impl Guard {
     }
 
     pub fn walk(&self, v: &mut Value, stats: &mut Stats, scanned: &mut usize) {
+        self.walk_in(v, stats, scanned, false);
+    }
+
+    /// One named field (a form field, a JSON key's value): the app's own
+    /// credentials are left alone apart from vendor keys; anything else is walked.
+    pub fn walk_field(&self, key: &str, v: &mut Value, stats: &mut Stats, scanned: &mut usize) {
+        self.field_in(key, v, stats, scanned, false);
+    }
+
+    fn field_in(&self, key: &str, v: &mut Value, stats: &mut Stats, scanned: &mut usize, pasted: bool) {
+        if let Value::String(s) = v {
+            match field_kind(key) {
+                Field::Auth => {
+                    *scanned += 1;
+                    if let Some(n) = self.redact_vendor(s, stats) {
+                        *s = n;
+                    }
+                    return;
+                }
+                // `{"db_password": "..."}` pasted as JSON: the key says what the value is.
+                Field::Secret if pasted && self.is_secret_value(s) => {
+                    *scanned += 1;
+                    *s = "[REDACTED:SECRET]".into();
+                    *stats.entry("SECRET").or_default() += 1;
+                    return;
+                }
+                _ => {}
+            }
+        }
+        self.walk_in(v, stats, scanned, pasted);
+    }
+
+    /// A value the SECRET rule would mask after `key=`: one word, 6+ characters, not code.
+    fn is_secret_value(&self, s: &str) -> bool {
+        s.len() >= 6 && !s.contains(char::is_whitespace) && !self.looks_like_code(s) && !self.leak_re.is_match(s)
+    }
+
+    /// `pasted`: inside JSON that was itself a string (a pasted snippet, Gemini's f.req).
+    fn walk_in(&self, v: &mut Value, stats: &mut Stats, scanned: &mut usize, pasted: bool) {
         match v {
             Value::String(s) => {
                 *scanned += 1;
-                // JSON packed inside a string (Gemini's f.req, tool results):
-                // mask its own strings first, one level deeper...
+                // JSON packed inside a string (Gemini's f.req, a pasted snippet):
+                // walk its values with their keys, not its raw text, so the app's
+                // own `"session_token": "..."` isn't read as `key=value`.
                 let t = s.trim_start();
                 if t.starts_with('{') || t.starts_with('[') {
                     if let Ok(mut inner) = serde_json::from_str::<Value>(s) {
                         let before: usize = stats.values().sum();
-                        self.walk(&mut inner, stats, scanned);
+                        self.walk_in(&mut inner, stats, scanned, true);
                         if stats.values().sum::<usize>() > before {
                             *s = inner.to_string();
                         }
+                        return;
                     }
                 }
-                // ...then the string as text, where `"password": "..."` keeps its key.
                 if let Some(n) = self.redact_str(s, stats) {
                     *s = n;
                 }
             }
-            Value::Array(a) => a.iter_mut().for_each(|x| self.walk(x, stats, scanned)),
+            Value::Array(a) => a.iter_mut().for_each(|x| self.walk_in(x, stats, scanned, pasted)),
             Value::Object(o) => {
                 let (skip_block, is_b64) = {
                     let t = o.get("type").and_then(Value::as_str).unwrap_or("");
@@ -414,7 +499,7 @@ impl Guard {
                     if SKIP_KEYS.contains(&k.as_str()) || (is_b64 && k == "data") {
                         continue;
                     }
-                    self.walk(x, stats, scanned);
+                    self.field_in(k, x, stats, scanned, pasted);
                 }
             }
             _ => {}
@@ -512,6 +597,25 @@ mod tests {
         assert_eq!(r("DB_PASSWORD=hunter2!x"), "DB_PASSWORD=[REDACTED:SECRET]");
         assert!(r("key sk-ant-api03-abcdefghijklmnopqrstuvwxyz").contains("[REDACTED:ANTHROPIC_KEY]"));
         assert_eq!(r("postgres://app:s3cretPw@db:5432/x"), "postgres://app:[REDACTED:CONN_PASSWORD]@db:5432/x");
+    }
+
+    #[test]
+    fn secret_value_stops_at_the_next_parameter() {
+        // the parameters after the secret survive, and a second secret is still found
+        assert_eq!(
+            r("cb?code=1&refresh_token=XYZ12345abc&client_id=app&state=9"),
+            "cb?code=1&refresh_token=[REDACTED:SECRET]&client_id=app&state=9"
+        );
+        assert_eq!(
+            r("access_token=AAA111bbb222&client_secret=CCC333ddd444&x=1"),
+            "access_token=[REDACTED:SECRET]&client_secret=[REDACTED:SECRET]&x=1"
+        );
+        // a password with & inside is masked whole
+        assert_eq!(r("DB_PASSWORD=ab&cd!xyz99 done"), "DB_PASSWORD=[REDACTED:SECRET] done");
+        assert_eq!(r("smtp_pass: Gx7#kq2!Lm?end"), "smtp_pass: [REDACTED:SECRET]");
+        // too short to be a secret, and the rest of the text is still scanned
+        assert_eq!(r("token=abc&password=hunter2xyz"), "token=abc&password=[REDACTED:SECRET]");
+        assert_eq!(r(r#"{"password": "hunter2x", "user": "a"}"#), r#"{"password": "[REDACTED:SECRET]", "user": "a"}"#);
     }
 
     #[test]

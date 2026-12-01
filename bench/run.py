@@ -353,6 +353,14 @@ def build_cases():
     wc = urllib.parse.quote(base64.b64encode(msg).decode(), safe="")
     add("wire: gemini webchannel", f"count=1&ofs=1&req0___data__={wc}", [wc], ["count=1&ofs=1&req0___data__="], F)
 
+    # A message that is itself JSON: the key names the secret. A vendor key is
+    # never an app's own credential, even in a token field.
+    pw, gh = mixed(14), KEYS["github"]()
+    add("wire: json", body(json.dumps({"db_password": pw, "host": "db.internal"})), [pw], ["db.internal"], J)
+    add("wire: json", json.dumps({"token": gh, "flow": "x"}), [gh], ['"flow"'], J)
+    q = "cb?code=1&refresh_token=" + mixed(16) + "&client_id=app&state=9"
+    add("wire: json", body(q), [q.split("refresh_token=")[1].split("&")[0]], ["&client_id=app&state=9"], J)
+
     # Must stay byte for byte: encoded-looking text that hides nothing.
     for text, ct in [
         (body("see https://x.com/search?q=hello%20world&page=2 and if (a && b) {}"), J),
@@ -364,6 +372,10 @@ def build_cases():
         (json.dumps({"messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}}]}]}), J),
         ("f.req=" + urllib.parse.quote(json.dumps([None, json.dumps([["hello"]])])) + "&at=AJx9" + rnd(AN, 28), F),
         ("count=1&ofs=0&req0___data__=" + urllib.parse.quote(base64.b64encode(pb(1, b"hello there")).decode(), safe=""), F),
+        # the app's own credentials: a sign-in JWT, an OAuth form, a session value in f.req
+        (json.dumps({"token": KEYS["jwt"](), "flow": "chat_requirements"}), J),
+        ("grant_type=refresh&refresh_token=" + mixed(32) + "&id_token=" + KEYS["jwt"]() + "&client_id=web", F),
+        ("f.req=" + urllib.parse.quote(json.dumps([None, json.dumps({"session_token": mixed(24), "csrf": mixed(20), "q": "hello"})])) + "&at=x", F),
     ]:
         add("negatives: wire", text, [], [text], ct)
 

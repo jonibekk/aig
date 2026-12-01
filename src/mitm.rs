@@ -163,7 +163,8 @@ async fn handle(mut sock: TcpStream, shared: Arc<Shared>, mitm: Arc<Mitm>, liste
         let mut server = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
         server.http1().max_buf_size(1 << 20);
         server.http2().max_header_list_size(256 * 1024);
-        server.serve_connection(TokioIo::new(tls), TowerToHyperService::new(app)).await?;
+        // with upgrades: a WebSocket handshake becomes a tunnel (see ws.rs)
+        server.serve_connection_with_upgrades(TokioIo::new(tls), TowerToHyperService::new(app)).await?;
     } else {
         // Not an AI host: we never see inside. Bytes in, bytes out.
         let (mut up, _) = crate::detect::connect(&host, port).await?;

@@ -177,6 +177,7 @@ aig is a prototype.
 
 - **Names** aren't detected by the open-source rules (the Enterprise model does this).
 - **Images and file uploads** aren't scanned. A screenshot of a secret is sent as is.
+- **WebSocket messages** pass through unscanned. Features that use them keep working; aig logs each connection.
 - **Numbers written as words** ("one two three…") aren't detected.
 - **New formats:** a secret with no recognisable name or shape can pass through. Try `aig scan` on your own files to check.
 - **Values split on purpose** ("john@" in one field, "example.com" in the next) aren't joined back together.

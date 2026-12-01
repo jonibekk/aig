@@ -124,7 +124,9 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
         }
         let masked = String::from_utf8(url_decode(v)).ok().and_then(|text| {
             let mut val = Value::String(text);
-            g.walk(&mut val, stats, scanned); // handles JSON inside the value
+            // the field name matters (an `access_token` field is the app's own);
+            // JSON inside the value is walked too
+            g.walk_field(&String::from_utf8_lossy(&url_decode(k)), &mut val, stats, scanned);
             let Value::String(s) = val else { return None };
             Some(s)
         });
@@ -448,6 +450,43 @@ mod tests {
         let plain = format!("req1___data__={}", url_encode(&secret_line()));
         assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", plain.as_bytes())).0.is_some());
         assert!(is_webchannel_data(b"req12___data__") && !is_webchannel_data(b"req___data__") && !is_webchannel_data(b"f.req"));
+    }
+
+    #[test]
+    fn the_apps_own_credentials_pass_untouched() {
+        let jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"].join(".");
+        let tok = ["Xk29", "Lp8Qz", "Rv7Ty3Wm"].concat();
+        // a JWT in a token field, as a sign-in or verification call sends it
+        let json = format!(r#"{{"token":"{jwt}","flow":"chat"}}"#);
+        assert!(scanned(mask_body(&g(), "application/json", json.as_bytes())).0.is_none());
+        // the same JWT pasted into a message is still masked
+        let pasted = format!(r#"{{"prompt":"my jwt is {jwt}"}}"#);
+        assert!(scanned(mask_body(&g(), "application/json", pasted.as_bytes())).0.is_some());
+        // an OAuth-style form
+        let form = format!("grant_type=x&id_token={jwt}&scope=a");
+        assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", form.as_bytes())).0.is_none());
+        // the app's session value inside JSON packed in a string (Gemini's f.req)
+        let inner = serde_json::json!({"session_token": tok, "q": "hello"}).to_string();
+        let freq = format!("f.req={}&at=x", url_encode(&serde_json::json!([null, inner]).to_string()));
+        assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", freq.as_bytes())).0.is_none());
+        // but a vendor key is never the app's own, even in a token field
+        let gh = format!(r#"{{"token":"{}"}}"#, ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat());
+        let (out, stats, _) = scanned(mask_body(&g(), "application/json", gh.as_bytes()));
+        assert!(out.is_some() && stats["GITHUB_TOKEN"] == 1);
+    }
+
+    #[test]
+    fn secrets_in_pasted_json_keep_their_key() {
+        // a message that is itself JSON: the key names the secret
+        let msg = serde_json::json!({"api_key": "k8Fq2Lp9Xv4Tz7", "db": {"smtpPass": "Zx9kL2mQ7w"}, "password": "req.body.password"}).to_string();
+        let body = serde_json::json!({"prompt": msg}).to_string();
+        let (out, stats, _) = scanned(mask_body(&g(), "application/json", body.as_bytes()));
+        let out = String::from_utf8(out.unwrap()).unwrap();
+        assert_eq!(stats["SECRET"], 2, "{out}");
+        assert!(!out.contains("k8Fq2Lp9Xv4Tz7") && !out.contains("Zx9kL2mQ7w") && out.contains("req.body.password"), "{out}");
+        // content under a credential-looking object is still scanned
+        let body = format!(r#"{{"session":{{"messages":["call {}"]}}}}"#, phone());
+        assert!(scanned(mask_body(&g(), "application/json", body.as_bytes())).0.is_some());
     }
 
     #[test]
