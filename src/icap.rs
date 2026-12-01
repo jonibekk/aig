@@ -1,11 +1,3 @@
-//! ICAP server (RFC 3507, REQMOD) so an existing TLS-inspecting firewall or
-//! proxy (FortiGate, Squid, Symantec...) sends decrypted AI requests to us.
-//! The firewall keeps doing TLS; we only see plaintext HTTP requests.
-//!
-//!   AI host, JSON body, something to mask -> 200 + rewritten request
-//!   nothing to mask / not an AI host      -> 204 (unchanged), or echo if 204 not allowed
-//!   body we cannot read (compressed, bad JSON) -> 200 + HTTP 403 response (fail closed)
-
 use crate::body::Outcome;
 use crate::guard::{fmt_stats, is_ai_host};
 use crate::proxy::{Mode, Shared};
@@ -19,10 +11,12 @@ type Reader = BufReader<tokio::net::tcp::OwnedReadHalf>;
 
 const ISTAG: &str = "\"aiguard-0.2\"";
 
+// Find a header value by name, ignoring case
 fn header<'a>(h: &'a [(String, String)], name: &str) -> Option<&'a str> {
     h.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
+// Parse header lines into name and value pairs
 fn parse_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
     lines
         .filter_map(|l| l.split_once(':'))
@@ -30,7 +24,7 @@ fn parse_headers<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, Strin
         .collect()
 }
 
-/// Read lines up to the blank line. None on clean EOF.
+// Read a header block; None at clean end
 async fn read_head(r: &mut Reader) -> Result<Option<String>, BoxErr> {
     let mut head = String::new();
     loop {
@@ -40,7 +34,7 @@ async fn read_head(r: &mut Reader) -> Result<Option<String>, BoxErr> {
         }
         if line == "\r\n" || line == "\n" {
             if head.is_empty() {
-                continue; // stray blank line between messages
+                continue;
             }
             return Ok(Some(head));
         }
@@ -51,7 +45,7 @@ async fn read_head(r: &mut Reader) -> Result<Option<String>, BoxErr> {
     }
 }
 
-/// Read chunked data into `out` until the 0-size chunk. Returns true if it was "0; ieof".
+// Read chunked body data until the final chunk
 async fn read_chunks(r: &mut Reader, out: &mut Vec<u8>) -> Result<bool, BoxErr> {
     loop {
         let mut line = String::new();
@@ -76,6 +70,7 @@ async fn read_chunks(r: &mut Reader, out: &mut Vec<u8>) -> Result<bool, BoxErr> 
     }
 }
 
+// Answer an ICAP OPTIONS request with our capabilities
 async fn send_options(w: &mut OwnedWriteHalf) -> std::io::Result<()> {
     let resp = format!(
         "ICAP/1.0 200 OK\r\nMethods: REQMOD\r\nService: aiguard AI DLP scanner\r\nISTag: {ISTAG}\r\n\
@@ -84,11 +79,12 @@ async fn send_options(w: &mut OwnedWriteHalf) -> std::io::Result<()> {
     w.write_all(resp.as_bytes()).await
 }
 
+// Tell the firewall the request is unchanged
 async fn send_204(w: &mut OwnedWriteHalf) -> std::io::Result<()> {
     w.write_all(format!("ICAP/1.0 204 No Content\r\nISTag: {ISTAG}\r\nEncapsulated: null-body=0\r\n\r\n").as_bytes()).await
 }
 
-/// Send an HTTP request (possibly rewritten) back to the firewall.
+// Return the rewritten request to the firewall
 async fn send_request(w: &mut OwnedWriteHalf, http_head: &str, body: &[u8]) -> std::io::Result<()> {
     let mut out = if body.is_empty() {
         format!("ICAP/1.0 200 OK\r\nISTag: {ISTAG}\r\nEncapsulated: req-hdr=0, null-body={}\r\n\r\n{http_head}", http_head.len()).into_bytes()
@@ -102,7 +98,7 @@ async fn send_request(w: &mut OwnedWriteHalf, http_head: &str, body: &[u8]) -> s
     w.write_all(&out).await
 }
 
-/// Answer the client ourselves with an HTTP 403: the request never leaves.
+// Answer the client with 403; nothing is forwarded
 async fn send_block(w: &mut OwnedWriteHalf, reason: &str) -> std::io::Result<()> {
     let body = serde_json::json!({"type": "error", "error": {"type": "aiguard_blocked", "message": reason}}).to_string();
     let rh = format!("HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n", body.len());
@@ -114,10 +110,12 @@ async fn send_block(w: &mut OwnedWriteHalf, reason: &str) -> std::io::Result<()>
     w.write_all(resp.as_bytes()).await
 }
 
+// Report no change, with 204 or the original
 async fn unchanged(w: &mut OwnedWriteHalf, allow_204: bool, http_head: &str, body: &[u8]) -> std::io::Result<()> {
     if allow_204 { send_204(w).await } else { send_request(w, http_head, body).await }
 }
 
+// Set Content-Length in an HTTP head to len
 fn with_content_length(http_head: &str, len: usize) -> String {
     let mut lines: Vec<&str> = http_head.trim_end().split("\r\n").filter(|l| !l.to_ascii_lowercase().starts_with("content-length:")).collect();
     let cl = format!("Content-Length: {len}");
@@ -125,6 +123,7 @@ fn with_content_length(http_head: &str, len: usize) -> String {
     format!("{}\r\n\r\n", lines.join("\r\n"))
 }
 
+// Scan and mask one ICAP REQMOD request
 async fn reqmod(r: &mut Reader, w: &mut OwnedWriteHalf, icap_h: &[(String, String)], shared: &Shared) -> Result<(), BoxErr> {
     let id = shared.next_id();
     let enc = header(icap_h, "encapsulated").ok_or("REQMOD without Encapsulated")?;
@@ -221,6 +220,7 @@ async fn reqmod(r: &mut Reader, w: &mut OwnedWriteHalf, icap_h: &[(String, Strin
     Ok(())
 }
 
+// Serve ICAP requests on one firewall connection
 async fn handle(sock: TcpStream, shared: Arc<Shared>) -> Result<(), BoxErr> {
     let (rd, mut w) = sock.into_split();
     let mut r = BufReader::new(rd);
@@ -239,6 +239,7 @@ async fn handle(sock: TcpStream, shared: Arc<Shared>) -> Result<(), BoxErr> {
     Ok(())
 }
 
+// Accept firewall connections for the ICAP server
 pub async fn run(listen: &str, shared: Arc<Shared>) -> Result<(), BoxErr> {
     let l = TcpListener::bind(listen).await?;
     eprintln!("[aiguard] ICAP REQMOD server on icap://{listen}/aiguard (point the firewall's ICAP profile here, for AI domains only)");
@@ -253,7 +254,7 @@ pub async fn run(listen: &str, shared: Arc<Shared>) -> Result<(), BoxErr> {
     }
 }
 
-/// Is an aiguard ICAP scanner answering at host:port?
+// Check whether an aig ICAP scanner answers there
 pub async fn probe(addr: &str) -> bool {
     let fut = async {
         let mut s = TcpStream::connect(addr).await.ok()?;

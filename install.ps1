@@ -1,29 +1,17 @@
-# aig installer for Windows (PowerShell, normal user, not as administrator).
-#
-#   irm https://raw.githubusercontent.com/jonibekk/aig/main/install.ps1 | iex
-#
-# Downloads the prebuilt aig.exe from the GitHub release, checks its SHA-256,
-# then runs `aig install` (which copies it to %USERPROFILE%\.aiguard\bin, puts it
-# on your PATH and sets everything up). Run it again to update.
-#
-# Options (environment variables):
-#   $env:AIG_VERSION = 'v0.4.0'     a specific release instead of the latest
-#   $env:AIG_DOWNLOAD_URL = '...'   another place that hosts the same files (an internal mirror)
-
+# Download, verify and install aig on Windows
 & {
     $ErrorActionPreference = 'Stop'
-    $ProgressPreference = 'SilentlyContinue'   # makes Invoke-WebRequest much faster on PowerShell 5
+    $ProgressPreference = 'SilentlyContinue'
     $repo = 'jonibekk/aig'
 
     if (-not [Environment]::Is64BitOperatingSystem) { throw 'aig needs 64-bit Windows' }
-    $asset = 'aig-windows-x86_64.exe'   # also runs on Windows on ARM, through x64 emulation
+    $asset = 'aig-windows-x86_64.exe'
 
     $version = if ($env:AIG_VERSION) { $env:AIG_VERSION } else { 'latest' }
     $base = if ($env:AIG_DOWNLOAD_URL) { $env:AIG_DOWNLOAD_URL.TrimEnd('/') }
             elseif ($version -eq 'latest') { "https://github.com/$repo/releases/latest/download" }
             else { "https://github.com/$repo/releases/download/$version" }
 
-    # An earlier aig install whose daemon is stopped would break the download.
     if ($env:HTTPS_PROXY -like '*127.0.0.1:8788*') { Remove-Item Env:HTTPS_PROXY -ErrorAction SilentlyContinue }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 

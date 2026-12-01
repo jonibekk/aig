@@ -1,6 +1,3 @@
-//! Shared HTTP forwarding handler. Used by the reverse proxy (fixed upstream)
-//! and by the local MITM (upstream = the host the client CONNECTed to).
-
 use crate::body::Outcome;
 use crate::guard::{fmt_stats, Guard};
 use axum::{
@@ -36,6 +33,7 @@ pub struct Shared {
 }
 
 impl Shared {
+    // Next request number, used in log lines
     pub fn next_id(&self) -> u64 {
         self.seq.fetch_add(1, Ordering::Relaxed) + 1
     }
@@ -47,6 +45,7 @@ pub struct Ctx {
     pub upstream: String,
 }
 
+// Build a JSON error response in API style
 pub fn api_error(status: StatusCode, msg: &str) -> Response {
     let body = serde_json::json!({"type": "error", "error": {"type": "aiguard_error", "message": msg}});
     Response::builder()
@@ -56,13 +55,14 @@ pub fn api_error(status: StatusCode, msg: &str) -> Response {
         .unwrap()
 }
 
-/// A telemetry call we drop: 204 so the app treats it as delivered and doesn't retry.
+// Answer a dropped telemetry call with 204
 fn dropped(st: &Shared, id: u64, at: &str, why: &str) -> Response {
     eprintln!("[aiguard #{id}] {at} TELEMETRY dropped ({why})");
     st.stats.record_telemetry_dropped();
     Response::builder().status(StatusCode::NO_CONTENT).body(Body::empty()).unwrap()
 }
 
+// Mask one request body, forward it, stream back
 pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     let st = &ctx.shared;
     let id = st.next_id();
@@ -80,12 +80,9 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
     };
     let ctype = parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
 
-    // Fail closed: if we cannot read the body, we do not forward it.
     let host = ctx.upstream.trim_start_matches("https://").split(':').next().unwrap_or("").to_string();
     let at = format!("{} {}{} {:.1}KB", parts.method, host, parts.uri.path(), bytes.len() as f64 / 1024.0);
     let telemetry = crate::telemetry::is_telemetry(&host, parts.uri.path());
-    // Cloudflare's bot check ("verify you are human"): encoded proofs, never user
-    // content. Changing a byte of them makes the check fail and loop.
     let bot_check = parts.uri.path().starts_with("/cdn-cgi/");
     if telemetry && crate::telemetry::blocking() {
         return dropped(st, id, &at, "telemetry blocked");
@@ -100,8 +97,6 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
 
     let mut out_body: Bytes = bytes.clone();
     if bytes.is_empty() {
-        // GETs and other bodyless requests: nothing to scan, but log them so a
-        // failing status further down can be traced to its request.
         eprintln!("[aiguard #{id}] {at} (no body)");
     } else if bot_check {
         eprintln!("[aiguard #{id}] {at} pass (bot check, not scanned)");
@@ -140,14 +135,11 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
 
     let mut rb = st.client.request(parts.method.clone(), &url);
     for (k, val) in parts.headers.iter() {
-        // accept-encoding dropped so the response stream is plain text we can inspect.
         if matches!(k.as_str(), "host" | "content-length" | "connection" | "transfer-encoding" | "accept-encoding" | "proxy-connection") {
             continue;
         }
         rb = rb.header(k, val);
     }
-    // No body at all for an empty request: an empty DATA frame on a GET makes
-    // some HTTP/2 servers (Google's) reset the stream as a protocol error.
     if !out_body.is_empty() {
         rb = rb.body(out_body);
     }
@@ -175,8 +167,6 @@ pub async fn proxy(State(ctx): State<Ctx>, req: Request) -> Response {
         builder = builder.header(k, val);
     }
 
-    // Stream through untouched, but warn if the model writes a mask token back
-    // into a tool call (a Write/Edit that would put "[REDACTED:SECRET]" into a file).
     let leak = st.guard.leak_re.clone();
     let stream = resp.bytes_stream().map(move |chunk| {
         if let Ok(b) = &chunk {

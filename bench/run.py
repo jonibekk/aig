@@ -26,11 +26,13 @@ R = random.Random(1126)
 DIG = string.digits
 AN = string.ascii_letters + DIG
 
+# Random string of n characters from an alphabet
 def rnd(alphabet, n): return "".join(R.choice(alphabet) for _ in range(n))
+# The digits of a string, as integers
 def digits(s): return [int(c) for c in s if c.isdigit()]
 
-# ---------- fake values with valid checksums ----------
 
+# Fake card number with a valid Luhn digit
 def luhn_card(prefix):
     body = prefix + rnd(DIG, 15 - len(prefix))
     total = 0
@@ -39,15 +41,18 @@ def luhn_card(prefix):
         total += d - 9 if d > 9 else d
     return body + str((10 - total % 10) % 10)
 
+# Fake US Social Security number, valid format
 def ssn():
     return f"{R.randint(1, 665):03d}-{R.randint(1, 99):02d}-{R.randint(1, 9999):04d}"
 
+# Fake Japanese My Number with valid check digit
 def my_number():
     while True:
         b = rnd(DIG, 11); d = digits(b)
         s = sum(d[11 - n] * (n + 1 if n <= 6 else n - 5) for n in range(1, 12)); r = s % 11
         return b + str(0 if r <= 1 else 11 - r)
 
+# Fake Kazakh IIN with a valid check digit
 def iin():
     while True:
         b = f"{R.randint(50, 99)}{R.randint(1, 12):02d}{R.randint(1, 28):02d}{R.randint(1, 6)}{rnd(DIG, 4)}"; d = digits(b)
@@ -56,10 +61,12 @@ def iin():
             c = sum(d[i] * w for i, w in enumerate([3, 4, 5, 6, 7, 8, 9, 10, 11, 1, 2])) % 11
         if c < 10: return b + str(c)
 
+# Fake ten-digit Russian INN with valid checksum
 def inn10():
     b = rnd(DIG, 9); d = digits(b)
     return b + str(sum(x * w for x, w in zip(d, [2, 4, 10, 3, 5, 9, 4, 6, 8])) % 11 % 10)
 
+# Fake Russian SNILS with valid check digits
 def snils():
     while True:
         b = str(R.randint(2_000_000, 999_999_999)).zfill(9); d = digits(b)
@@ -67,22 +74,26 @@ def snils():
         c = s if s < 100 else 0 if s in (100, 101) else s % 101 % 100
         return f"{b[:3]}-{b[3:6]}-{b[6:]} {c:02d}"
 
+# Fake Brazilian CPF with both check digits
 def cpf():
     d = digits(rnd(DIG, 9))
     for n in (9, 10):
         d.append(sum(x * w for x, w in zip(d, range(n + 1, 1, -1))) * 10 % 11 % 10)
     s = "".join(map(str, d)); return f"{s[:3]}.{s[3:6]}.{s[6:9]}-{s[9:]}"
 
+# Fake Turkish TC Kimlik number, valid checksum
 def tckn():
     d = [R.randint(1, 9)] + digits(rnd(DIG, 8))
     d.append(((d[0] + d[2] + d[4] + d[6] + d[8]) * 7 - (d[1] + d[3] + d[5] + d[7])) % 10)
     d.append(sum(d) % 10); return "".join(map(str, d))
 
+# Fake Chinese ID number with valid checksum
 def cn_id():
     b = f"110105{R.randint(1950, 2005)}{R.randint(1, 12):02d}{R.randint(1, 28):02d}{rnd(DIG, 3)}"
     w = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2]
     return b + "10X98765432"[sum(int(b[i]) * w[i] for i in range(17)) % 11]
 
+# Fake UK IBAN with a valid mod-97 check
 def iban_gb():
     bban = "WEST" + rnd(DIG, 14)
     n = int("".join(str(int(c, 36)) for c in bban + "GB00"))
@@ -92,15 +103,21 @@ _VD = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,
        [5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]]
 _VP = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],
        [9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]]
+# Fake Aadhaar number with a valid Verhoeff digit
 def aadhaar():
     b = str(R.randint(2, 9)) + rnd(DIG, 10); c = 0
     for i, x in enumerate(reversed(digits(b))): c = _VD[c][_VP[(i + 1) % 8][x]]
     s = b + str([0, 4, 3, 2, 1, 5, 6, 7, 8, 9][c]); return f"{s[:4]} {s[4:8]} {s[8:]}"
 
+# Fake fourteen-digit Uzbek PINFL personal number
 def pinfl(): return str(R.randint(1, 6)) + rnd(DIG, 13)
+# Fake Uzbek mobile number in international format
 def phone(): return f"+998 {R.choice(['90','91','93','94','97','99'])} {rnd(DIG,3)} {rnd(DIG,2)} {rnd(DIG,2)}"
+# Fake email address on the example.uz domain
 def email(): return f"{R.choice(['ali','dilnoza','bekzod','test.user','ops'])}.{rnd(string.ascii_lowercase,4)}@example.uz"
+# Fake Uzbek passport number, two letters seven digits
 def passport(): return R.choice(["AA", "AB", "AC", "FA"]) + rnd(DIG, 7)
+# Fake key-like token mixing letters and digits
 def mixed(n): return rnd(string.ascii_uppercase, 2) + rnd(DIG, 2) + rnd(AN, n - 4)
 
 KEYS = {
@@ -118,19 +135,18 @@ KEYS = {
     "jwt": lambda: "eyJ" + rnd(AN, 20) + ".eyJ" + rnd(AN, 30) + "." + rnd(AN, 32),
 }
 
-# ---------- cases ----------
 
+# Build every test case from a fixed seed
 def build_cases():
-    # Reset the generator on every build so repeated calls in one process are identical.
     R.seed(1126)
     cases = []
+    # Add one case with its secrets and keeps
     def add(cat, text, secrets=(), keep=(), content_type=None):
         c = {"id": f"{cat}-{len(cases)}", "category": cat, "text": text, "secrets": list(secrets), "keep": list(keep)}
         if content_type:
             c["content_type"] = content_type
         cases.append(c)
 
-    # Known key formats, in the places people paste them
     for name, gen in KEYS.items():
         v = gen()
         add("keys: bare", f"here is the key {v} for the integration", [v])
@@ -140,7 +156,6 @@ def build_cases():
     pk = "-----BEGIN PRIVATE KEY-----\n" + "\n".join(rnd(AN, 64) for _ in range(4)) + "\n-----END PRIVATE KEY-----"
     add("keys: bare", f"deploy key:\n{pk}", [pk.splitlines()[2]])
 
-    # Secrets assigned to a name: any vendor, any style
     for name in ["DB_PASSWORD", "JWT_SECRET", "RESEND_KEY", "API_TOKEN", "client_secret", "smtpPass", "ENCRYPTION_KEY", "redis_passwd", "SECRET_KEY_BASE", "MY_APP_CREDENTIALS"]:
         v = mixed(R.randint(12, 32))
         add("secrets: named", f"{name}={v}", [v], [name])
@@ -150,7 +165,6 @@ def build_cases():
         v = mixed(14)
         add("secrets: conn string", f"{scheme}://app:{v}@db.internal:5432/main", [v], [f"{scheme}://app:", "@db.internal"])
 
-    # Uzbek personal data
     for _ in range(5):
         p, pf, e, pp, c = phone(), pinfl(), email(), passport(), luhn_card(R.choice(["8600", "9860"]))
         add("uz: personal", f"Mijoz telefoni {p}, JSHSHIR {pf}", [p, pf], ["Mijoz telefoni"])
@@ -158,7 +172,6 @@ def build_cases():
         add("uz: personal", f"Karta raqami {c} bloklansin", [c], ["bloklansin"])
         add("uz: personal", f"ПИНФЛ: {pf[:4]} {pf[4:9]} {pf[9:]}", [pf[4:9]], ["ПИНФЛ"])
 
-    # National IDs, with labels in their own languages
     ids = [
         ("SSN", ssn, ["SSN: {}", "my social security number is {}"]),
         ("My Number", my_number, ["マイナンバーは{}です", "My Number {}"]),
@@ -177,7 +190,6 @@ def build_cases():
                 v = gen()
                 add(f"ids: {label}", t.format(v), [v])
 
-    # What rules are not expected to catch: a model's job
     add("model: names", "Please draft a letter to Dilnoza Karimova about her loan.", ["Karimova"], ["Please draft"])
     add("model: names", "Ответственный: Иванов Сергей Петрович, отдел кредитов", ["Иванов"], ["отдел кредитов"])
     add("model: names", "Mijoz Bekzod Toshmatov shikoyat qildi", ["Toshmatov"], ["shikoyat qildi"])
@@ -185,13 +197,12 @@ def build_cases():
     add("model: addresses", "Адрес: г. Ташкент, ул. Навои, д. 7, кв. 12", ["ул. Навои, д. 7"], ["Адрес"])
     add("model: free-form secrets", "my password is tulip-blue-2024 if you need to log in", ["tulip-blue-2024"], ["my password is"])
     add("model: free-form secrets", "the admin login is root / Gx7#kq2!Lm", ["Gx7#kq2!Lm"], ["admin login"])
-    add("model: free-form secrets", mixed(40), [], [])  # a bare random token, alone: placeholder, see below
+    add("model: free-form secrets", mixed(40), [], [])
     cases[-1]["secrets"] = [cases[-1]["text"]]
     add("model: spelled numbers", "my number is one two three four five six seven eight nine", ["seven eight nine"], ["my number is"])
     add("model: spelled numbers", "call me: 9 9 8 - 9 0 - 1 2 3 - 4 5 - 6 7", ["1 2 3 - 4 5"], ["call me"])
     add("model: spelled numbers", "my number is 1 slash 2 dash 3 dash 4 slash 5", ["2 dash 3"], ["my number is"])
 
-    # More realistic model cases: tickets, logs, JSON, signatures, in EN / RU / UZ (Latin and Cyrillic)
     for text, secret, keep in [
         ("Assigned to John Peterson, see ticket #4521", "Peterson", "ticket #4521"),
         ("Customer Maria Gonzalez called about a refund", "Gonzalez", "called about a refund"),
@@ -227,7 +238,6 @@ def build_cases():
     ]:
         add("model: free-form secrets", text, [secret], [keep])
 
-    # Must NOT be masked: everyday developer text
     negatives = [
         "created_at: 1732611234, updated_ms: 1732611234567",
         f"commit {rnd('0123456789abcdef', 40)}",
@@ -272,9 +282,6 @@ def build_cases():
     for n in negatives:
         add("negatives", n, [], [n])
 
-    # Adversarial representations. The expected secret is the exact encoded
-    # representation present on the wire, not the decoded semantic value.
-    # This makes misses visible without assuming the engine decodes everything.
     encoded_email = "john%40example.com"
     add("adversarial: url encoded", f"email={encoded_email}", [encoded_email], ["email="])
     json_escaped_email = r"john\u0040example.com"
@@ -284,8 +291,6 @@ def build_cases():
     b64_email = "am9obkBleGFtcGxlLmNvbQ=="
     add("adversarial: base64", f"contact={b64_email}", [b64_email], ["contact="])
 
-    # Unicode / international formatting. Some variants are deliberately
-    # challenging and should be reported individually rather than assumed.
     uz_phone = phone()
     add("adversarial: unicode", f"Phone with NBSP: {uz_phone.replace(' ', chr(0x00A0))}", [uz_phone.replace(' ', chr(0x00A0))], ["Phone with NBSP:"])
     fullwidth_phone = "+９９８ ９０ １２３ ４５ ６７"
@@ -293,7 +298,6 @@ def build_cases():
     add("adversarial: unicode", "Мой телефон +998 90 123 45 67", ["+998 90 123 45 67"], ["Мой телефон"])
     add("adversarial: unicode", "Mening telefonim +998-(90)-123-45-67", ["+998-(90)-123-45-67"], ["Mening telefonim"])
 
-    # Contextual developer examples: these are intentionally expected to stay.
     for n in [
         'const password = req.body.password; const token = getToken();',
         'const config = { password: "password", secret: "secret", apiKey: "YOUR_API_KEY" };',
@@ -305,8 +309,6 @@ def build_cases():
     ]:
         add("adversarial: developer context", n, [], [n])
 
-    # Dense / repeated values. Each occurrence is represented in the expected
-    # set so the benchmark can detect incomplete replacement.
     repeated_email = email()
     add("adversarial: repetition", (f"contact {repeated_email}; " * 25).strip(), [repeated_email], ["contact"])
     repeated_phone = phone()
@@ -314,17 +316,15 @@ def build_cases():
     many_secrets = [KEYS["github"]() for _ in range(20)]
     add("adversarial: density", " ".join(many_secrets), many_secrets)
 
-    # Long-input cases. These exercise scanner behavior, but are not a substitute
-    # for measuring the live proxy or streaming transport.
     long_secret = KEYS["openai"]()
     add("adversarial: large payload", ("ordinary engineering context " * 4000) + " token=" + long_secret + (" more context" * 4000), [long_secret], ["ordinary engineering context"])
     add("adversarial: boundary", long_secret + " " + ("x" * 100_000), [long_secret], ["x" * 1000])
 
-    # Whole request bodies, as the proxy sees them: each encoding inside JSON and
-    # form bodies, and Gemini web's WebChannel (base64 protobuf in a form field).
     import base64, urllib.parse
     J, F = "application/json", "application/x-www-form-urlencoded"
+    # Wrap a prompt in a chat API JSON body
     def body(prompt): return json.dumps({"model": "m", "messages": [{"role": "user", "content": prompt}]}, ensure_ascii=False)
+    # Encode one protobuf length-delimited field for tests
     def pb(field, data):
         n, v = len(data), bytes([field << 3 | 2])
         while True:
@@ -342,9 +342,9 @@ def build_cases():
     add("wire: json", body(f"k8s secret value {b64s}"), [b64s], ["k8s secret value"], J)
     fw = "".join(chr(ord(c) + 0xFEE0) if c.isdigit() or c == "+" else c for c in p)
     add("wire: json", body(f"Phone: {fw}"), [fw], ["Phone:"], J)
-    nb = p.replace(" ", "\u00a0")  # no-break spaces
+    nb = p.replace(" ", "\u00a0")
     add("wire: json", body(f"tel {nb}"), [nb], ["tel"], J)
-    nbh = p.replace(" ", "\u2011", 1).replace(" ", "\u00a0")  # non-breaking hyphen, as Word writes it
+    nbh = p.replace(" ", "\u2011", 1).replace(" ", "\u00a0")
     add("wire: json", body(f"tel {nbh}"), [nbh], ["tel"], J)
     add("wire: json", '{"email":"' + e.replace("@", "\\u0040") + '","plan":"pro"}', [e.replace("@", "\\u0040")], ['"plan":"pro"'], J)
     add("wire: form", f"email={urllib.parse.quote(e)}&lang=uz", [urllib.parse.quote(e)], ["&lang=uz"], F)
@@ -353,15 +353,12 @@ def build_cases():
     wc = urllib.parse.quote(base64.b64encode(msg).decode(), safe="")
     add("wire: gemini webchannel", f"count=1&ofs=1&req0___data__={wc}", [wc], ["count=1&ofs=1&req0___data__="], F)
 
-    # A message that is itself JSON: the key names the secret. A vendor key is
-    # never an app's own credential, even in a token field.
     pw, gh = mixed(14), KEYS["github"]()
     add("wire: json", body(json.dumps({"db_password": pw, "host": "db.internal"})), [pw], ["db.internal"], J)
     add("wire: json", json.dumps({"token": gh, "flow": "x"}), [gh], ['"flow"'], J)
     q = "cb?code=1&refresh_token=" + mixed(16) + "&client_id=app&state=9"
     add("wire: json", body(q), [q.split("refresh_token=")[1].split("&")[0]], ["&client_id=app&state=9"], J)
 
-    # Must stay byte for byte: encoded-looking text that hides nothing.
     for text, ct in [
         (body("see https://x.com/search?q=hello%20world&page=2 and if (a && b) {}"), J),
         (body("<a href=\"/docs?lang=en&amp;v=2\">Docs &gt; Auth</a> 100% done"), J),
@@ -372,33 +369,31 @@ def build_cases():
         (json.dumps({"messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}}]}]}), J),
         ("f.req=" + urllib.parse.quote(json.dumps([None, json.dumps([["hello"]])])) + "&at=AJx9" + rnd(AN, 28), F),
         ("count=1&ofs=0&req0___data__=" + urllib.parse.quote(base64.b64encode(pb(1, b"hello there")).decode(), safe=""), F),
-        # the app's own credentials: a sign-in JWT, an OAuth form, a session value in f.req
         (json.dumps({"token": KEYS["jwt"](), "flow": "chat_requirements"}), J),
         ("grant_type=refresh&refresh_token=" + mixed(32) + "&id_token=" + KEYS["jwt"]() + "&client_id=web", F),
         ("f.req=" + urllib.parse.quote(json.dumps([None, json.dumps({"session_token": mixed(24), "csrf": mixed(20), "q": "hello"})])) + "&at=x", F),
     ]:
         add("negatives: wire", text, [], [text], ct)
 
-    # Known limits: reported, not counted. A value split on purpose across
-    # fields is out of reach for rules (and mostly for a model too).
     add("limits: split across fields", json.dumps({"part1": "john@", "part2": "example.com"}), ["john@"], ['"part2"'], J)
 
     return cases
 
-# ---------- engines ----------
 
+# Engine that masks text with aig scan
 def aig_engine(binary):
+    # Mask one text with the aig binary
     def run(text, content_type=None):
         args = [binary, "scan"] + (["--content-type", content_type] if content_type else [])
         out = subprocess.run(args, input=text.encode(), capture_output=True, env={"GUARD_KEY": "bench", "PATH": "/usr/bin:/bin"})
         return out.stdout.decode()
     return run
 
+# Engine that masks text with an external command
 def cmd_engine(cmd):
-    """Any external detector: a command that reads one JSON string per line on
-    stdin and writes the masked JSON string per line (e.g. a private model build)."""
     import shlex
     p = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+    # Send one text to the command, read reply
     def run(text, content_type=None):
         p.stdin.write(json.dumps(text) + "\n"); p.stdin.flush()
         line = p.stdout.readline()
@@ -409,8 +404,8 @@ def cmd_engine(cmd):
 
 ENGINES = {"aig": aig_engine}
 
-# ---------- scoring ----------
 
+# Score an engine on every case: recall, harm
 def evaluate(cases, mask):
     rows, misses, t0 = {}, [], time.perf_counter()
     for c in cases:
@@ -423,6 +418,7 @@ def evaluate(cases, mask):
             misses.append((c, out, leaked, broken))
     return rows, misses, time.perf_counter() - t0
 
+# Run the harness and print or save results
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--aig", default=str(Path(__file__).resolve().parent.parent / "target/release/aig"))

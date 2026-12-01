@@ -1,8 +1,9 @@
-# Mock api.anthropic.com over HTTPS: saves what it receives, answers like the API.
 import json, ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 class H(BaseHTTPRequestHandler):
+    # Silence the default request logging to stderr
     def log_message(self, *a): pass
+    # Save the request body, then answer like the API
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         open("/home/claude/e2e/upstream_received.json", "wb").write(body)

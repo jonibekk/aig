@@ -1,16 +1,3 @@
-//! aiguard: masks secrets and Uzbek PII before they reach AI assistants.
-//!
-//!   aig     install         set up this laptop/PC (CA, trust, service, routing) and enable
-//!   aig     enable|disable  masking on / off (disable = pass-through, nothing decrypted)
-//!   aig     status          what is set up, and a live interception check
-//!   aig     uninstall       remove everything, CA included
-//!   aig     run             the daemon the service runs (local HTTPS proxy + PAC)
-//!   aig     reverse         reverse proxy (tools set ANTHROPIC_BASE_URL to it)
-//!   aig     icap            ICAP scanner for an existing TLS-inspecting firewall
-//!   aig     detect [host]   is this network already doing TLS inspection?
-//!   aig     auto            detect, then pick: central ICAP scanning, or local MITM
-//!   aig     scan < file     mask stdin (tune detectors)
-
 mod detect;
 mod icap;
 mod mitm;
@@ -29,6 +16,7 @@ use std::{env, io::Read, path::PathBuf, sync::atomic::AtomicU64, sync::Arc};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
+// Load or create the HMAC key for tags
 fn load_key() -> Vec<u8> {
     match env::var("GUARD_KEY") {
         Ok(k) if !k.is_empty() => k.into_bytes(),
@@ -41,16 +29,11 @@ fn load_key() -> Vec<u8> {
     }
 }
 
-
-/// Our own upstream client. Trusts public roots AND the OS store, so a
-/// corporate TLS-inspecting firewall in front of us is accepted.
+// Build the upstream client and shared proxy state
 fn build_shared(own_listen: Option<&str>) -> Shared {
-    // Web apps answer with large headers (gemini.google.com: security policies
-    // and cookies); hyper's HTTP/2 default of 16 KB treats them as a protocol error.
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
         .http2_max_header_list_size(256 * 1024);
-    // If the shell exports HTTPS_PROXY pointing at ourselves, ignore it (no loop).
     let proxy_env = env::var("HTTPS_PROXY").or_else(|_| env::var("https_proxy")).unwrap_or_default();
     if let Some(l) = own_listen {
         let port = l.rsplit(':').next().unwrap_or("");
@@ -73,6 +56,7 @@ fn build_shared(own_listen: Option<&str>) -> Shared {
     }
 }
 
+// Run as a reverse proxy to one upstream
 async fn run_reverse() -> Result<(), BoxErr> {
     let listen = env::var("GUARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let upstream = env::var("GUARD_UPSTREAM").unwrap_or_else(|_| "https://api.anthropic.com".into());
@@ -84,9 +68,7 @@ async fn run_reverse() -> Result<(), BoxErr> {
     Ok(())
 }
 
-/// The daemon. Never routes its own upstream traffic through itself: an
-/// inherited HTTPS_PROXY pointing at aiguard is replaced by the user's saved
-/// upstream proxy (from before install), or removed.
+// Run the local daemon, decrypting only AI hosts
 async fn run_mitm() -> Result<(), BoxErr> {
     let listen = env::var("GUARD_MITM_LISTEN").unwrap_or_else(|_| sdk::listen());
     let port = listen.rsplit(':').next().unwrap_or("").to_string();
@@ -106,12 +88,13 @@ async fn run_mitm() -> Result<(), BoxErr> {
     mitm::run(&listen, Arc::new(build_shared(Some(&listen))), m).await
 }
 
+// Run the ICAP server for a TLS-inspecting firewall
 async fn run_icap() -> Result<(), BoxErr> {
     let listen = env::var("GUARD_ICAP_LISTEN").unwrap_or_else(|_| "127.0.0.1:1344".into());
     icap::run(&listen, Arc::new(build_shared(None))).await
 }
 
-/// The decision: do we need a local MITM on this machine?
+// Start the local proxy unless central scanning exists
 async fn run_auto() -> Result<(), BoxErr> {
     let host = env::var("GUARD_PROBE_HOST").unwrap_or_else(|_| "api.openai.com".into());
     let inspected = match detect::detect(&host).await {
@@ -152,6 +135,7 @@ async fn run_auto() -> Result<(), BoxErr> {
     }
 }
 
+// Parse the command and run the chosen mode
 #[tokio::main]
 async fn main() {
     let _ = rustls::crypto::ring::default_provider().install_default();
@@ -161,8 +145,6 @@ async fn main() {
     let result: Result<(), BoxErr> = match cmd {
         "scan" => {
             let guard = Guard::new(env::var("GUARD_KEY").unwrap_or_else(|_| "scan".into()).into_bytes());
-            // --content-type T: read stdin as a request body of that type (JSON,
-            // form, protobuf...) through the same path the proxy uses.
             if let Some(ct) = args.iter().position(|a| a == "--content-type").and_then(|i| args.get(i + 1)) {
                 let mut input = Vec::new();
                 std::io::stdin().read_to_end(&mut input).expect("read stdin");

@@ -1,9 +1,10 @@
-# Fake Anthropic API: saves what it received, then streams SSE like /v1/messages.
 import json, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class H(BaseHTTPRequestHandler):
+    # Silence the default request logging to stderr
     def log_message(self, *a): pass
+    # Save the request body, then answer like the API
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length", 0)))
         open("received.json", "wb").write(body)

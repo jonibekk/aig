@@ -1,37 +1,20 @@
-//! Encoded forms of the same text: `john%40example.com`, `john&#64;example.com`,
-//! a typed `john\u0040example.com`, full-width `＋９９８`, numbers spaced with
-//! NBSP. `view` builds a decoded copy with a map back to the original bytes, so
-//! a match found in the copy replaces exactly the encoded text it came from.
-//!
-//! Speed: the caller decodes line by line, only lines with a trigger byte, and
-//! rescans a line only if a decoded character could be part of something a
-//! rule finds: `&amp;`, `&gt;` or a `%20` between words never cause a rescan;
-//! `%40`, a full-width digit, or a space or dash next to a digit do.
-
-/// A decoded copy of a string. `src[i]` is the offset in the original of the
-/// encoded sequence that produced view byte `i`; `src[view.len()]` is the
-/// original's length.
 pub struct View {
     pub text: String,
     src: Vec<usize>,
 }
 
 impl View {
-    /// The original byte range behind view range `a..b`.
+    // Original byte range behind a copied range
     pub fn original(&self, a: usize, b: usize) -> (usize, usize) {
         (self.src[a], self.src[b])
     }
 }
 
-/// Bytes that can start something we decode: `%xx`, `&...;`, `\uXXXX`, and the
-/// UTF-8 lead bytes of NBSP (C2), the U+2000 block of spaces and dashes (E2),
-/// the ideographic space (E3) and full-width forms (EF).
+// Whether any byte could start an encoded sequence
 pub fn may_decode(b: &[u8]) -> bool {
     Triggers::new(b).next_from(0).is_some()
 }
 
-/// Finds trigger bytes with SIMD (memchr), remembering the next hit of each
-/// group so a long string is searched once, not once per hit.
 pub struct Triggers<'a> {
     b: &'a [u8],
     ascii: Option<usize>,
@@ -41,15 +24,15 @@ pub struct Triggers<'a> {
 }
 
 impl<'a> Triggers<'a> {
+    // Start a trigger search over these bytes
     pub fn new(b: &'a [u8]) -> Self {
         Triggers { b, ascii: None, lead: None, ef: None, at: [0; 3] }
     }
 
-    /// The first trigger byte at or after `from`.
+    // First trigger byte at or after a position
     pub fn next_from(&mut self, from: usize) -> Option<usize> {
         let b = self.b;
         let find = |slot: &mut Option<usize>, at: &mut usize, f: &dyn Fn(&[u8]) -> Option<usize>| {
-            // `at` = where the cached answer was searched from; usize::MAX = none left
             if *at == usize::MAX {
                 return None;
             }
@@ -72,9 +55,7 @@ impl<'a> Triggers<'a> {
     }
 }
 
-/// Whether the trigger byte at `i` starts something that really decodes, by
-/// looking only at the bytes right after it. `&self`, `100%` or `C:\\dev` (very
-/// common in code) don't, and their line is never looked at.
+// Whether a trigger byte starts real encoding
 pub fn starts_encoded(s: &str, i: usize) -> bool {
     let b = s.as_bytes();
     let (decoded, _) = match b[i] {
@@ -86,8 +67,7 @@ pub fn starts_encoded(s: &str, i: usize) -> bool {
     decoded.is_some()
 }
 
-/// None when nothing in `s` decodes into something a rule could use.
-/// A first pass only looks; the copy is built only if it will be used.
+// Decoded copy of a line, if useful
 pub fn view(s: &str) -> Option<View> {
     if !may_decode(s.as_bytes()) || !decode(s, None) {
         return None;
@@ -97,8 +77,7 @@ pub fn view(s: &str) -> Option<View> {
     Some(v)
 }
 
-/// Walk `s`, decoding. With `out`, build the copy; without, only report
-/// whether anything relevant decodes.
+// Decode a line, optionally building the copy
 fn decode(s: &str, mut out: Option<&mut View>) -> bool {
     let b = s.as_bytes();
     let mut triggers = Triggers::new(b);
@@ -106,7 +85,6 @@ fn decode(s: &str, mut out: Option<&mut View>) -> bool {
     let mut prev_digit = false;
     let mut i = 0;
     while i < b.len() {
-        // Plain stretch up to the next trigger byte: copied in one piece.
         let plain = triggers.next_from(i).map_or(b.len(), |t| t) - i;
         if plain > 0 {
             prev_digit = b[i + plain - 1].is_ascii_digit();
@@ -122,15 +100,12 @@ fn decode(s: &str, mut out: Option<&mut View>) -> bool {
             b'&' => entity(b, i),
             b'\\' => unicode_escape(b, i),
             _ => {
-                // a lead byte (C2, E2, E3, EF): one non-ASCII character
                 let c = s[i..].chars().next().unwrap();
                 (fold(c).map(|f| f.to_string()), c.len_utf8())
             }
         };
         match decoded {
             Some(d) => {
-                // Spaces and dashes matter only inside numbers (phones, cards, IDs);
-                // `&`, `<`, `>` and quotes are in no pattern at all.
                 let next_digit = b.get(i + used).is_some_and(|&c| c.is_ascii_digit() || c == b'%' || c == b'&' || c == 0xEF);
                 changed |= d.chars().any(|c| match c {
                     ' ' | '-' => prev_digit || next_digit,
@@ -145,7 +120,6 @@ fn decode(s: &str, mut out: Option<&mut View>) -> bool {
                 i += used;
             }
             None => {
-                // one whole character, as is
                 let n = s[i..].chars().next().map_or(1, char::len_utf8);
                 prev_digit = b[i].is_ascii_digit();
                 if let Some(v) = out.as_deref_mut() {
@@ -162,13 +136,12 @@ fn decode(s: &str, mut out: Option<&mut View>) -> bool {
     changed
 }
 
+// Value of one hex digit, if valid
 fn hex(c: u8) -> Option<u8> {
     (c as char).to_digit(16).map(|d| d as u8)
 }
 
-/// One or more `%xx` in a row, decoded as UTF-8 (so `%C3%A9` is one `é`).
-/// Bytes that don't form valid UTF-8, or decode to a control character, are
-/// left as they are.
+// Decode a run of percent-escapes as UTF-8 text
 fn percent(b: &[u8], start: usize) -> (Option<String>, usize) {
     let mut bytes = Vec::new();
     let mut i = start;
@@ -185,8 +158,7 @@ fn percent(b: &[u8], start: usize) -> (Option<String>, usize) {
     }
 }
 
-/// `&#64;`, `&#x40;` and the named entities that can hide parts of an email,
-/// a phone number or a `key=value`.
+// Decode an HTML entity like &#64; or &commat;
 fn entity(b: &[u8], start: usize) -> (Option<String>, usize) {
     let end = match b[start..].iter().take(12).position(|&c| c == b';') {
         Some(p) => start + p,
@@ -224,8 +196,7 @@ fn entity(b: &[u8], start: usize) -> (Option<String>, usize) {
     }
 }
 
-/// A typed `\u0040` (JSON bodies are already unescaped by the parser; this is
-/// the escape written as text inside a prompt).
+// Decode a typed \u0040 escape into its character
 fn unicode_escape(b: &[u8], start: usize) -> (Option<String>, usize) {
     if b.get(start + 1) != Some(&b'u') || start + 6 > b.len() {
         return (None, 1);
@@ -241,14 +212,11 @@ fn unicode_escape(b: &[u8], start: usize) -> (Option<String>, usize) {
     }
 }
 
-/// Characters that look like ASCII to a reader: full-width forms, unusual
-/// spaces, typographic dashes.
+// Map full-width chars, odd spaces, hyphens to ASCII
 fn fold(c: char) -> Option<char> {
     match c {
         '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0),
         '\u{00A0}' | '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}' => Some(' '),
-        // Hyphens used inside numbers. Not the en dash, em dash or minus sign:
-        // ranges like 2020–2026 are everywhere in prose and would cost a rescan.
         '\u{2010}'..='\u{2012}' => Some('-'),
         _ => None,
     }
@@ -258,10 +226,12 @@ fn fold(c: char) -> Option<char> {
 mod tests {
     use super::*;
 
+    // Decoded text of a string, for tests
     fn dec(s: &str) -> Option<String> {
         view(s).map(|v| v.text)
     }
 
+    // Test: each encoding decodes to the plain value
     #[test]
     fn decodes_each_form() {
         assert_eq!(dec("john%40example.com").unwrap(), "john@example.com");
@@ -276,19 +246,19 @@ mod tests {
         assert!(dec("2020\u{2013}2026").is_none(), "en dash ranges stay as they are");
     }
 
+    // Test: ordinary text and code produce no copy
     #[test]
     fn leaves_ordinary_text_alone() {
         for s in [
             "a && b", "100% sure", "https://x.com/a?b=1&c=2", "Привет, мир", "it’s fine — really", r"C:\users", "%zz", "50%",
-            // decodes, but to nothing a rule could use
             "hello%20world", "&lt;div&gt; &amp; &quot;x&quot;", "bonjour\u{a0}!",
         ] {
             assert!(dec(s).is_none(), "{s}");
         }
-        // decoding to a control character is not decoding
         assert!(dec("a%0Ab").is_none());
     }
 
+    // Test: matches map back to the encoded original
     #[test]
     fn maps_back_to_the_original() {
         let s = "mail: john%40example.com!";

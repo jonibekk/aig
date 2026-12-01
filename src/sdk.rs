@@ -1,15 +1,3 @@
-//! Lifecycle commands for a laptop/PC: install, uninstall, enable, disable, status.
-//!
-//! Everything lives in ~/.aiguard (override with GUARD_HOME):
-//!   bin/aiguard     copy of this binary the service runs
-//!   ca.pem, ca.key  our CA, valid only for AI domains (name constraints)
-//!   node-ca.pem     ca.pem + the user's previous NODE_EXTRA_CA_CERTS, for Node CLIs
-//!   key             HMAC key, so mask tags stay stable across restarts
-//!   env.sh          sourced by shell rc files: routes CLIs while enabled
-//!   disabled        present = pass-through mode
-//!   state.json      what install changed, so uninstall can put it back
-//!   upstream_proxy  the user's own HTTPS_PROXY from before install, if any
-
 use crate::guard::ai_host_list;
 use serde_json::{json, Value};
 use std::fs;
@@ -24,45 +12,52 @@ type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 const CA_NAME: &str = "aiguard local CA";
 const RC_MARK: &str = "# aiguard";
 
+// aig's data folder, ~/.aiguard unless GUARD_HOME
 pub fn home() -> PathBuf {
     std::env::var("GUARD_HOME").map(PathBuf::from).unwrap_or_else(|_| user_home().join(".aiguard"))
 }
+// The user's home folder on any OS
 fn user_home() -> PathBuf {
     PathBuf::from(std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_else(|_| ".".into()))
 }
+// Port the local daemon listens on
 pub fn port() -> u16 {
     std::env::var("GUARD_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8788)
 }
+// Daemon listen address as host and port
 pub fn listen() -> String {
     format!("127.0.0.1:{}", port())
 }
+// Proxy URL for terminal tools to use
 fn proxy_url() -> String {
     format!("http://{}", listen())
 }
+// URL of the PAC file browsers load
 fn pac_url() -> String {
     format!("{}/proxy.pac", proxy_url())
 }
+// Short OS name: macos, windows or linux
 fn os() -> &'static str {
     std::env::consts::OS
 }
 
-// ---------- small helpers ----------
-
-/// Run a command, return (success, combined output). Never panics.
+// Run a command, returning success and output
 fn run(cmd: &str, args: &[&str]) -> (bool, String) {
     match Command::new(cmd).args(args).output() {
         Ok(o) => (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim().to_string()),
         Err(e) => (false, e.to_string()),
     }
 }
+// Whether a command exists on this machine
 fn have(cmd: &str) -> bool {
     let finder = if os() == "windows" { "where" } else { "which" };
     run(finder, &[cmd]).0
 }
+// Whether this process runs as root (Unix)
 fn is_root() -> bool {
     os() != "windows" && run("id", &["-u"]).1 == "0"
 }
-/// Run as root on Unix: directly if we are root, else through sudo.
+// Run as root, through sudo when needed
 fn run_root(cmd: &str, args: &[&str]) -> (bool, String) {
     if is_root() {
         run(cmd, args)
@@ -74,6 +69,7 @@ fn run_root(cmd: &str, args: &[&str]) -> (bool, String) {
         (false, "needs root and sudo is not available".into())
     }
 }
+// Print one install step with its result
 fn step(ok: bool, what: &str, detail: &str) {
     let mark = if ok { "ok  " } else { "skip" };
     if detail.is_empty() {
@@ -83,21 +79,25 @@ fn step(ok: bool, what: &str, detail: &str) {
     }
 }
 
+// Load install state from state.json, or empty
 fn load_state(h: &Path) -> Value {
     fs::read_to_string(h.join("state.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}))
 }
+// Save install state to state.json on disk
 fn save_state(h: &Path, v: &Value) {
     let _ = fs::write(h.join("state.json"), serde_json::to_string_pretty(v).unwrap_or_default());
 }
+// Make a file readable only by its owner
 #[cfg(unix)]
 fn chmod600(p: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = fs::set_permissions(p, fs::Permissions::from_mode(0o600));
 }
+// No-op on Windows, where permissions work differently
 #[cfg(not(unix))]
 fn chmod600(_p: &Path) {}
 
-/// GET /status from the daemon.
+// Ask the running daemon for its status
 pub fn daemon_status() -> Option<Value> {
     let mut s = TcpStream::connect_timeout(&listen().parse().ok()?, Duration::from_millis(800)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
@@ -107,10 +107,8 @@ pub fn daemon_status() -> Option<Value> {
     serde_json::from_str(buf.split("\r\n\r\n").nth(1)?).ok()
 }
 
-// ---------- CA trust ----------
-
+// Where this Linux distribution keeps trusted CAs
 fn linux_anchor() -> Option<(&'static str, &'static str, &'static str)> {
-    // (anchor dir, refresh command, label)
     if Path::new("/usr/local/share/ca-certificates").exists() && have("update-ca-certificates") {
         Some(("/usr/local/share/ca-certificates/aiguard.crt", "update-ca-certificates", "Debian/Ubuntu system store"))
     } else if Path::new("/etc/pki/ca-trust/source/anchors").exists() && have("update-ca-trust") {
@@ -120,6 +118,7 @@ fn linux_anchor() -> Option<(&'static str, &'static str, &'static str)> {
     }
 }
 
+// Add our CA to the OS trust store
 fn trust_ca(ca: &Path) -> (bool, String) {
     let ca_s = ca.to_string_lossy().to_string();
     match os() {
@@ -143,6 +142,7 @@ fn trust_ca(ca: &Path) -> (bool, String) {
     }
 }
 
+// Remove our CA from the OS trust store
 fn untrust_ca() -> (bool, String) {
     match os() {
         "macos" => {
@@ -166,6 +166,7 @@ fn untrust_ca() -> (bool, String) {
     }
 }
 
+// Whether our CA is in the trust store
 fn ca_trusted() -> Option<bool> {
     match os() {
         "macos" => Some(run("security", &["find-certificate", "-c", CA_NAME]).0),
@@ -174,8 +175,7 @@ fn ca_trusted() -> Option<bool> {
     }
 }
 
-/// Whether the existing CA can stay: its key is there, it allows exactly the
-/// current AI host list, and it has more than 30 days left.
+// Whether the existing CA can stay on upgrade
 fn ca_reusable(h: &Path) -> bool {
     if !h.join("ca.key").exists() {
         return false;
@@ -203,8 +203,7 @@ fn ca_reusable(h: &Path) -> bool {
     allowed == want && days_left > 30
 }
 
-/// "aig was updated" notice: this binary is newer than the running daemon
-/// (a package manager upgraded it, and `aig install` hasn't restarted the service yet).
+// Warn when the service runs an older version
 pub fn update_notice() -> Option<String> {
     let running = daemon_status()?["version"].as_str()?.to_string();
     let v = |s: &str| s.split('.').map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
@@ -213,7 +212,7 @@ pub fn update_notice() -> Option<String> {
     })
 }
 
-/// How many DNS names the CA's name constraints allow (None = unconstrained).
+// How many AI domains the CA covers
 fn ca_constraint_count(ca: &Path) -> Option<usize> {
     let pem = fs::read(ca).ok()?;
     let (_, p) = x509_parser::pem::parse_x509_pem(&pem).ok()?;
@@ -222,8 +221,7 @@ fn ca_constraint_count(ca: &Path) -> Option<usize> {
     Some(nc.value.permitted_subtrees.as_ref().map(|v| v.len()).unwrap_or(0))
 }
 
-// ---------- system proxy (browsers, via PAC) ----------
-
+// List macOS network services for proxy settings
 fn mac_services() -> Vec<String> {
     run("networksetup", &["-listallnetworkservices"])
         .1
@@ -236,6 +234,7 @@ fn mac_services() -> Vec<String> {
 
 const WIN_INET: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
+// Point the system proxy at our PAC file
 fn set_system_proxy(state: &mut Value) -> (bool, String) {
     let url = pac_url();
     match os() {
@@ -271,6 +270,7 @@ fn set_system_proxy(state: &mut Value) -> (bool, String) {
     }
 }
 
+// Restore the system proxy settings from before install
 fn unset_system_proxy(state: &Value) -> (bool, String) {
     match os() {
         "macos" => {
@@ -306,6 +306,7 @@ fn unset_system_proxy(state: &Value) -> (bool, String) {
     }
 }
 
+// Whether the system proxy uses our PAC file
 fn system_proxy_on() -> Option<bool> {
     let url = pac_url();
     match os() {
@@ -315,8 +316,7 @@ fn system_proxy_on() -> Option<bool> {
     }
 }
 
-// ---------- CLI routing (env vars) ----------
-
+// Write env.sh, routing terminal tools through aig
 fn write_env_sh(h: &Path, orig_node_ca: &str) -> Result<(), BoxErr> {
     let hs = h.to_string_lossy();
     let (p, nc) = (proxy_url(), h.join("node-ca.pem").to_string_lossy().to_string());
@@ -353,10 +353,10 @@ fi
     Ok(())
 }
 
+// Shell startup files that may load env.sh
 fn rc_files() -> Vec<PathBuf> {
     let u = user_home();
     let mut v: Vec<PathBuf> = [".bashrc", ".zshrc"].iter().map(|f| u.join(f)).filter(|p| p.exists()).collect();
-    // macOS uses zsh by default, and a fresh Mac often has no ~/.zshrc yet.
     if os() == "macos" && !v.iter().any(|p| p.ends_with(".zshrc")) {
         v.push(u.join(".zshrc"));
     }
@@ -366,8 +366,7 @@ fn rc_files() -> Vec<PathBuf> {
     v
 }
 
-/// Windows: add or remove ~/.aiguard/bin in the user PATH. Uses .NET through
-/// PowerShell, which (unlike setx) never truncates a long PATH.
+// Add or remove aig's folder in Windows PATH
 fn windows_path(add: bool, h: &Path) {
     if os() != "windows" {
         return;
@@ -381,6 +380,7 @@ fn windows_path(add: bool, h: &Path) {
     run("powershell", &["-NoProfile", "-Command", &script]);
 }
 
+// Add the env.sh line to shell startup files
 fn add_rc_lines(h: &Path) -> Vec<String> {
     let line = format!("[ -f \"{0}/env.sh\" ] && . \"{0}/env.sh\"  {RC_MARK}", h.to_string_lossy());
     let mut done = vec![];
@@ -398,6 +398,7 @@ fn add_rc_lines(h: &Path) -> Vec<String> {
     done
 }
 
+// Remove our lines from shell startup files
 fn remove_rc_lines() -> usize {
     let u = user_home();
     let mut n = 0;
@@ -415,10 +416,7 @@ fn remove_rc_lines() -> usize {
 
 const WIN_ENV_VARS: &[&str] = &["HTTPS_PROXY", "NODE_EXTRA_CA_CERTS", "CODEX_CA_CERTIFICATE"];
 
-/// Windows user variables. Off puts back what the user had before install
-/// (state.orig_env), or removes the variable. Uses .NET through PowerShell:
-/// unlike `reg delete`, it tells Windows the environment changed, so programs
-/// started afterwards really stop seeing the proxy.
+// Set or restore Windows user environment variables
 fn windows_env(on: bool, h: &Path, state: &Value) {
     if os() != "windows" {
         return;
@@ -442,8 +440,7 @@ fn windows_env(on: bool, h: &Path, state: &Value) {
     run("powershell", &["-NoProfile", "-Command", &script.join("; ")]);
 }
 
-/// What to paste into a terminal that was open before uninstall: no program
-/// can change the variables of a shell that is already running.
+// Commands to clean up an already open terminal
 fn unset_hint(state: &Value) -> String {
     let orig = |v: &str| state["orig_env"][v].as_str().filter(|s| !s.is_empty()).map(str::to_string);
     if os() == "windows" {
@@ -467,13 +464,12 @@ fn unset_hint(state: &Value) -> String {
     }
 }
 
-// ---------- background service ----------
-
-/// The installed copy of the binary (the command is `aig`).
+// Path of aig's own installed binary copy
 fn bin_path(h: &Path) -> PathBuf {
     h.join("bin").join(if os() == "windows" { "aig.exe" } else { "aig" })
 }
 
+// Install and start the background service now
 fn service_install(h: &Path, state: &mut Value) -> (bool, String) {
     let bin = bin_path(h);
     let bin_s = bin.to_string_lossy().to_string();
@@ -496,8 +492,6 @@ fn service_install(h: &Path, state: &mut Value) -> (bool, String) {
 "#
             );
             let _ = fs::write(&plist, body);
-            // unload first: `load` on an already-loaded agent does nothing,
-            // which would keep a daemon holding the previous CA key.
             run("launchctl", &["unload", &plist.to_string_lossy()]);
             let r = run("launchctl", &["load", "-w", &plist.to_string_lossy()]);
             state["service"] = json!("launchd");
@@ -535,7 +529,7 @@ fn service_install(h: &Path, state: &mut Value) -> (bool, String) {
     }
 }
 
-/// No service manager available: start in the background and remember the pid.
+// Start the daemon in background without a service
 fn spawn_detached(h: &Path, bin: &Path, state: &mut Value) -> (bool, String) {
     let log = fs::OpenOptions::new().create(true).append(true).open(h.join("aiguard.log"));
     let (out, err) = match log.and_then(|f| Ok((f.try_clone()?, f))) {
@@ -552,8 +546,7 @@ fn spawn_detached(h: &Path, bin: &Path, state: &mut Value) -> (bool, String) {
     }
 }
 
-/// Stop a running aig daemon, independent of state.json (which may be
-/// missing or stale). The service definition is left in place.
+// Stop any running aig daemon, whatever started it
 fn service_stop() {
     match os() {
         "macos" => {
@@ -571,7 +564,6 @@ fn service_stop() {
             run("systemctl", &["--user", "stop", "aiguard"]);
         }
     }
-    // A daemon started by hand or by the fallback spawner: stop by pid.
     if let Some(pid) = daemon_status().and_then(|v| v["pid"].as_u64()) {
         let p = pid.to_string();
         if os() == "windows" { run("taskkill", &["/PID", &p, "/F"]); } else { run("kill", &[&p]); }
@@ -579,6 +571,7 @@ fn service_stop() {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+// Stop and remove the background service entirely
 fn service_remove(h: &Path, state: &Value) {
     match state["service"].as_str().unwrap_or("") {
         "launchd" => {
@@ -590,7 +583,7 @@ fn service_remove(h: &Path, state: &Value) {
             run("schtasks", &["/End", "/TN", "aiguard"]);
             run("schtasks", &["/Delete", "/TN", "aiguard", "/F"]);
             run("taskkill", &["/IM", "aig.exe", "/F"]);
-            run("taskkill", &["/IM", "aiguard.exe", "/F"]); // before the rename
+            run("taskkill", &["/IM", "aiguard.exe", "/F"]);
         }
         "systemd-user" => {
             run("systemctl", &["--user", "disable", "--now", "aiguard"]);
@@ -610,28 +603,22 @@ fn service_remove(h: &Path, state: &Value) {
     }
 }
 
-// ---------- commands ----------
-
+// Set up this machine: binary, CA, routing, service
 pub fn install() -> Result<(), BoxErr> {
     let h = home();
     println!("aig install -> {}", h.display());
     fs::create_dir_all(h.join("bin"))?;
     let mut state = load_state(&h);
 
-    // 1. Our own copy of the binary, so the service path never changes.
     let me = std::env::current_exe()?;
     let bin = bin_path(&h);
-    // Stop whatever aig daemon runs now, whatever installed it: it holds the
-    // old CA key in memory, and the CA is replaced below.
     service_stop();
     if me != bin {
         let _ = fs::copy(&me, &bin);
     }
-    // Versions before the rename installed the binary as `aiguard`.
     let _ = fs::remove_file(h.join("bin").join(if os() == "windows" { "aiguard.exe" } else { "aiguard" }));
     step(bin.exists(), "binary", &bin.to_string_lossy());
 
-    // 2. HMAC key: stable mask tags across restarts.
     let key = h.join("key");
     if !key.exists() {
         let k: [u8; 32] = rand::random();
@@ -639,9 +626,6 @@ pub fn install() -> Result<(), BoxErr> {
         chmod600(&key);
     }
 
-    // 3. The CA, valid only for AI domains. An upgrade keeps the existing one
-    //    (no new keychain prompt) unless the AI host list changed, it is close
-    //    to expiry, or `--new-ca` asks for a fresh one.
     let reuse = !std::env::args().any(|a| a == "--new-ca") && ca_reusable(&h);
     if !reuse {
         let _ = untrust_ca();
@@ -653,8 +637,6 @@ pub fn install() -> Result<(), BoxErr> {
     let what = if reuse { "CA kept" } else { "CA created" };
     step(n > 0, what, &format!("valid only for {n} AI domains (name constraints); key is chmod 600"));
 
-    // 4. Keep the user's existing setup working: their proxy becomes our upstream,
-    //    their extra Node CA stays trusted next to ours.
     let own = proxy_url();
     let prev_proxy = std::env::var("HTTPS_PROXY").or_else(|_| std::env::var("https_proxy")).unwrap_or_default();
     if !prev_proxy.is_empty() && prev_proxy != own {
@@ -676,12 +658,9 @@ pub fn install() -> Result<(), BoxErr> {
     }
     fs::write(h.join("node-ca.pem"), bundle)?;
 
-    // 5. OS trust store (browsers, desktop apps). A kept CA that is already
-    //    trusted is left as it is.
     let (ok, d) = if reuse && ca_trusted() == Some(true) { (true, "already trusted".into()) } else { trust_ca(&m.ca_path) };
     step(ok, "CA trusted by the OS", &d);
 
-    // 6. CLI routing.
     if os() == "windows" {
         windows_path(true, &h);
         step(true, "CLI routing", "user environment variables + `aig` on your PATH (new terminals)");
@@ -692,13 +671,11 @@ pub fn install() -> Result<(), BoxErr> {
     }
     save_state(&h, &state);
 
-    // 7. Background service.
     let (ok, d) = service_install(&h, &mut state);
     step(ok, "background service", &d);
     save_state(&h, &state);
     std::thread::sleep(Duration::from_millis(700));
 
-    // 8. Turn it on.
     enable_inner(&h, &mut state, true);
     save_state(&h, &state);
 
@@ -715,6 +692,7 @@ pub fn install() -> Result<(), BoxErr> {
     Ok(())
 }
 
+// Turn masking and routing on; shared by install
 fn enable_inner(h: &Path, state: &mut Value, quiet_header: bool) {
     if !quiet_header {
         println!("aig enable");
@@ -722,7 +700,6 @@ fn enable_inner(h: &Path, state: &mut Value, quiet_header: bool) {
     let _ = fs::remove_file(h.join("disabled"));
     windows_env(true, h, state);
     let (ok, d) = set_system_proxy(state);
-    // Trust but verify: some systems accept the command but do not keep it.
     let really = system_proxy_on();
     let (ok, d) = match really {
         Some(true) => (ok, d),
@@ -734,6 +711,7 @@ fn enable_inner(h: &Path, state: &mut Value, quiet_header: bool) {
     step(running, "daemon", if running { "running, masking AI traffic" } else { "not running: run `aig install` again or `aig run`" });
 }
 
+// Turn masking back on after aig disable
 pub fn enable() -> Result<(), BoxErr> {
     let h = home();
     if !h.join("ca.pem").exists() {
@@ -748,6 +726,7 @@ pub fn enable() -> Result<(), BoxErr> {
     Ok(())
 }
 
+// Turn masking off; traffic passes through untouched
 pub fn disable() -> Result<(), BoxErr> {
     let h = home();
     println!("aig disable");
@@ -763,6 +742,7 @@ pub fn disable() -> Result<(), BoxErr> {
     Ok(())
 }
 
+// Remove everything install added, CA and service included
 pub fn uninstall() -> Result<(), BoxErr> {
     let h = home();
     println!("aig uninstall");
@@ -801,29 +781,33 @@ pub fn uninstall() -> Result<(), BoxErr> {
     Ok(())
 }
 
-// ---------- status view ----------
-
 struct Ui {
     color: bool,
 }
 impl Ui {
+    // Terminal output helper; colour only on a TTY
     fn new() -> Self {
         use std::io::IsTerminal;
         let color = std::env::var_os("NO_COLOR").is_none() && (std::io::stdout().is_terminal() || std::env::var_os("FORCE_COLOR").is_some());
         Ui { color }
     }
+    // Wrap text in a colour code if enabled
     fn c(&self, code: &str, s: &str) -> String {
         if self.color { format!("\x1b[{code}m{s}\x1b[0m") } else { s.to_string() }
     }
+    // Coloured status dot: green, yellow or red
     fn dot(&self, level: u8) -> String {
         self.c(["32", "33", "31"][level.min(2) as usize], "●")
     }
+    // Print one labelled status row with its dot
     fn row(&self, label: &str, level: u8, text: &str) {
         println!("  {} {:<10} {}", self.dot(level), label, text);
     }
+    // Print a horizontal divider line between sections
     fn rule(&self) {
         println!("{}", self.c("2", &"─".repeat(64)));
     }
+    // Print one labelled bar for the counts chart
     fn bar(&self, label: &str, n: u64, max: u64, width: usize) {
         let filled = if max == 0 { 0 } else { ((n as f64 / max as f64) * width as f64).round().max(1.0) as usize };
         let bar = format!("{}{}", "█".repeat(filled), " ".repeat(width - filled.min(width)));
@@ -831,6 +815,7 @@ impl Ui {
     }
 }
 
+// Human-readable time since a timestamp, like 2h ago
 fn ago(t: u64) -> String {
     let s = crate::stats::now().saturating_sub(t);
     match s {
@@ -841,6 +826,7 @@ fn ago(t: u64) -> String {
     }
 }
 
+// Readable name for a data type label
 fn friendly(t: &str) -> &str {
     match t {
         "SECRET" => "Secrets (key=value)",
@@ -881,7 +867,7 @@ fn friendly(t: &str) -> &str {
     }
 }
 
-/// `aig telemetry [allow|block]`
+// Show or change how analytics calls are handled
 pub fn telemetry(arg: Option<&str>) -> Result<(), BoxErr> {
     match arg {
         Some("block") => crate::telemetry::set_blocking(true)?,
@@ -897,6 +883,7 @@ pub fn telemetry(arg: Option<&str>) -> Result<(), BoxErr> {
     Ok(())
 }
 
+// Print health checks and what was caught
 pub async fn status() -> Result<(), BoxErr> {
     let ui = Ui::new();
     let h = home();
@@ -971,7 +958,6 @@ pub async fn status() -> Result<(), BoxErr> {
         ui.row("Live", lvl, &lc);
     }
 
-    // What was caught: counts only.
     ui.rule();
     let st: Value = fs::read_to_string(h.join("stats.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
     let n = |k: &str| st[k].as_u64().unwrap_or(0);
@@ -1034,8 +1020,7 @@ pub async fn status() -> Result<(), BoxErr> {
     Ok(())
 }
 
-/// One row per AI tool that talks to the AI service directly (started before
-/// install, or from a shell without env.sh), plus a summary row.
+// Status rows for AI tools that bypass aig
 fn tools_rows(ui: &Ui) {
     use crate::procs::Route;
     let Some(tools) = crate::procs::ai_tools(port()) else {
@@ -1062,8 +1047,7 @@ fn tools_rows(ui: &Ui) {
     ui.row("AI tools", lvl, &format!("{} running: {}", tools.len(), parts.join(" · ")));
 }
 
-/// CONNECT api.anthropic.com through the daemon; trust ONLY our CA.
-/// Handshake succeeds -> the daemon is intercepting with our CA.
+// Check that the daemon really intercepts AI traffic
 async fn live_check(h: &Path) -> String {
     use rustls::pki_types::{CertificateDer, ServerName};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1099,12 +1083,14 @@ async fn live_check(h: &Path) -> String {
 mod tests {
     use super::*;
 
+    // Fresh temporary folder for one test run
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("aig-test-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         d
     }
 
+    // Test: a CA that still fits is kept
     #[test]
     fn an_upgrade_keeps_a_ca_that_still_fits() {
         let d = tmp("ca-keep");
@@ -1115,12 +1101,12 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
     }
 
+    // Test: a CA for other hosts is replaced
     #[test]
     fn a_ca_for_another_host_list_is_replaced() {
         use rcgen::{BasicConstraints, CertificateParams, GeneralSubtree, IsCa, KeyPair, NameConstraints};
         let d = tmp("ca-old");
         fs::create_dir_all(&d).unwrap();
-        // like a CA from before a host was added (v0.7.0: no Gemini WebChannel host)
         let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         p.name_constraints = Some(NameConstraints {

@@ -1,9 +1,3 @@
-//! WebSocket pass-through for AI hosts. The browser's upgrade request is sent
-//! to the real server over its own TLS connection; once the server answers
-//! `101 Switching Protocols`, bytes are copied both ways untouched (frames,
-//! compression and extensions included). Messages are not scanned yet: each
-//! connection is logged so it is visible.
-
 use crate::proxy::{api_error, Shared};
 use axum::{
     body::Body,
@@ -18,13 +12,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
-/// `Upgrade: websocket` on an HTTP/1.1 request.
+// Whether a request asks for a WebSocket upgrade
 pub fn is_upgrade(headers: &HeaderMap) -> bool {
     headers.get(header::UPGRADE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("websocket"))
 }
 
-/// Same trust as the HTTP client: public roots plus the OS store, so a
-/// corporate TLS-inspecting firewall upstream still works.
+// TLS client config trusting public and OS roots
 fn tls_config() -> Arc<rustls::ClientConfig> {
     static CFG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
     CFG.get_or_init(|| {
@@ -39,14 +32,13 @@ fn tls_config() -> Arc<rustls::ClientConfig> {
             .expect("TLS versions")
             .with_root_certificates(roots)
             .with_no_client_auth();
-        // the upgrade handshake is HTTP/1.1 only
         cfg.alpn_protocols = vec![b"http/1.1".to_vec()];
         Arc::new(cfg)
     })
     .clone()
 }
 
-/// `upstream` is `https://host` or `https://host:port`.
+// Tunnel a WebSocket to the real server untouched
 pub async fn tunnel(st: &Shared, id: u64, upstream: &str, mut req: Request) -> Response {
     let started = Instant::now();
     let path = req.uri().path_and_query().map(|p| p.as_str()).unwrap_or("/").to_string();
@@ -58,7 +50,6 @@ pub async fn tunnel(st: &Shared, id: u64, upstream: &str, mut req: Request) -> R
     eprintln!("[aiguard #{id}] WEBSOCKET {host}{} (passed through, messages not scanned)", req.uri().path());
     st.stats.record_unscanned(&host, "websocket");
 
-    // a server that never answers the handshake must not hold the task forever
     let answer = tokio::time::timeout(std::time::Duration::from_secs(30), handshake(&host, port, &path, req.headers())).await;
     let (mut up, head, rest) = match answer.unwrap_or_else(|_| Err("no answer within 30s".into())) {
         Ok(x) => x,
@@ -78,7 +69,6 @@ pub async fn tunnel(st: &Shared, id: u64, upstream: &str, mut req: Request) -> R
         b = b.header(k.as_str(), v.as_str());
     }
     if status != 101 {
-        // Refused (403, 404...): hand the answer back as is.
         return b.body(Body::from(rest)).unwrap_or_else(|_| api_error(StatusCode::BAD_GATEWAY, "aiguard: bad upstream answer"));
     }
 
@@ -94,15 +84,13 @@ pub async fn tunnel(st: &Shared, id: u64, upstream: &str, mut req: Request) -> R
         }
         match tokio::io::copy_bidirectional(&mut client, &mut up).await {
             Ok((sent, received)) => eprintln!("[aiguard #{id}] WEBSOCKET closed after {}s ({sent} B sent, {received} B received)", started.elapsed().as_secs()),
-            // a side that drops without a clean TLS close lands here; nothing to recover
             Err(e) => eprintln!("[aiguard #{id}] WEBSOCKET ended after {}s: {e}", started.elapsed().as_secs()),
         }
     });
     b.body(Body::empty()).unwrap_or_else(|_| api_error(StatusCode::BAD_GATEWAY, "aiguard: bad upstream answer"))
 }
 
-/// Open TLS to the server, send the upgrade request, read its answer's head.
-/// Returns the stream, the head, and any bytes already read past the head.
+// Send the upgrade upstream and read its answer
 async fn handshake(
     host: &str,
     port: u16,
@@ -145,6 +133,7 @@ async fn handshake(
     Ok((tls, head, buf[end..].to_vec()))
 }
 
+// Parse an HTTP response head into status, headers
 fn parse_head(head: &str) -> (u16, Vec<(String, String)>) {
     let mut lines = head.split("\r\n");
     let status = lines.next().and_then(|l| l.split_whitespace().nth(1)).and_then(|s| s.parse().ok()).unwrap_or(502);
@@ -159,6 +148,7 @@ fn parse_head(head: &str) -> (u16, Vec<(String, String)>) {
 mod tests {
     use super::*;
 
+    // Test: a 101 answer's status and headers parse
     #[test]
     fn parses_an_upgrade_answer() {
         let (s, h) = parse_head("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc=\r\n\r\n");
@@ -167,6 +157,7 @@ mod tests {
         assert_eq!(h[2], ("Sec-WebSocket-Accept".into(), "abc=".into()));
     }
 
+    // Test: only WebSocket upgrade requests are detected
     #[test]
     fn detects_upgrade_requests() {
         let mut h = HeaderMap::new();

@@ -1,4 +1,3 @@
-# Build a realistic Claude Code-style request (~60KB) with planted sensitive data.
 import json
 service = open("fixture_auth.service.ts").read()
 env = open("fixture.env").read()

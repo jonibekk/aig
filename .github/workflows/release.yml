@@ -1,15 +1,3 @@
-# Push a tag like v0.7.3 and this:
-#   1. tests, and checks the tag matches the version in Cargo.toml
-#   2. builds aig for macOS, Linux and Windows
-#   3. publishes a GitHub Release: the binaries, .deb and .rpm packages, SHA256SUMS
-#   4. commits the Homebrew formula to HomebrewFormula/aig.rb on main (no secret:
-#      the built-in token can push to this repo), so this works with no setup:
-#        brew tap jonibekk/aig https://github.com/jonibekk/aig && brew install jonibekk/aig/aig
-#   5. updates the other package managers, each only once its secret is set:
-#        Homebrew tap   TAP_TOKEN              (optional: jonibekk/homebrew-tap, one-command install)
-#        crates.io      CARGO_REGISTRY_TOKEN   (publishes aig-core, then aig-cli)
-#        winget         WINGET_TOKEN           (opens a PR to microsoft/winget-pkgs)
-# install.sh and install.ps1 download from the release too.
 name: release
 
 on:
@@ -44,7 +32,6 @@ jobs:
           - os: macos-latest
             target: x86_64-apple-darwin
             asset: aig-macos-x86_64
-          # musl = one static binary that runs on any Linux distribution
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
             asset: aig-linux-x86_64
@@ -126,7 +113,6 @@ jobs:
           git add HomebrewFormula/aig.rb
           git diff --cached --quiet && exit 0
           git commit -m "Homebrew formula for aig ${GITHUB_REF_NAME#v}"
-          # main may have moved since checkout: rebase once and retry
           git push origin HEAD:main || { git pull --rebase origin main && git push origin HEAD:main; }
 
   homebrew-tap:
@@ -182,8 +168,6 @@ jobs:
     steps:
       - if: env.WINGET_TOKEN == ''
         run: echo "::notice::WINGET_TOKEN is not set, so no winget PR was opened"
-      # Needs jonibekk.aig to exist in winget-pkgs already: the first version
-      # is submitted by hand (see docs/technical.md, Releasing).
       - if: env.WINGET_TOKEN != ''
         uses: vedantmgoyal9/winget-releaser@v2
         with:

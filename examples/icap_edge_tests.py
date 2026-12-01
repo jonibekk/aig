@@ -1,6 +1,6 @@
-# Raw ICAP client, like a firewall's ICAP profile would send. All on ONE keep-alive connection.
 import socket, gzip, json
 s = socket.create_connection(("127.0.0.1", 1344)); f = s.makefile("rb")
+# Read one ICAP response head from the socket
 def read_resp():
     head = b""
     while not head.endswith(b"\r\n\r\n"): head += f.read(1)
@@ -16,6 +16,7 @@ def read_resp():
             body += f.read(n); f.read(2)
     elif "null-body" in parts and int(parts["null-body"]) > 0: body = f.read(int(parts["null-body"]))
     return status, body
+# Send one REQMOD request and return the answer
 def reqmod(host, body, extra_http="", allow204=True):
     http = f"POST https://{host}/v1/messages HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\n{extra_http}Content-Length: {len(body)}\r\n\r\n".encode()
     icap = f"REQMOD icap://127.0.0.1:1344/aiguard ICAP/1.0\r\nHost: 127.0.0.1\r\n{'Allow: 204'+chr(13)+chr(10) if allow204 else ''}Encapsulated: req-hdr=0, req-body={len(http)}\r\n\r\n".encode()

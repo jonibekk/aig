@@ -1,6 +1,4 @@
 [package]
-# Published as aig-cli (`aig` and `aiguard` are taken on crates.io). The command
-# is `aig`; the product, ~/.aiguard and the service keep the name aiguard.
 name = "aig-cli"
 version = "0.7.3"
 edition = "2021"
@@ -10,7 +8,6 @@ repository = "https://github.com/jonibekk/aig"
 readme = "README.md"
 keywords = ["ai", "redaction", "pii", "secrets", "proxy"]
 categories = ["command-line-utilities", "network-programming"]
-# what crates.io needs to build it; tests, harness, packaging and images stay in git
 include = ["/src/**/*", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [[bin]]

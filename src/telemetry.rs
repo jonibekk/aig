@@ -1,14 +1,3 @@
-//! Analytics and monitoring calls that AI apps make in the background.
-//!
-//! Two explicit modes, chosen with `aig telemetry allow|block`:
-//!   allow (default)  scanned and masked like any request; one the app
-//!                    compressed itself (unreadable) is dropped, not sent
-//!   block            all of them are dropped, only real traffic gets through
-//!
-//! Dropped calls get 204 No Content, so the app treats them as delivered and
-//! doesn't retry. They are counted apart from real blocks in `aig status`.
-
-/// Path fragments of known analytics endpoints, per host suffix ("" = any AI host).
 const ENDPOINTS: &[(&str, &str)] = &[
     ("claude.ai", "/api/v2/rum"),
     ("claude.ai", "/api/frame/telemetry"),
@@ -21,20 +10,23 @@ const ENDPOINTS: &[(&str, &str)] = &[
     ("", "/rum"),
 ];
 
+// Whether a host and path is analytics
 pub fn is_telemetry(host: &str, path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     ENDPOINTS.iter().any(|(h, p)| (h.is_empty() || host == *h || host.ends_with(&format!(".{h}"))) && path.contains(p))
 }
 
+// Path of the file that turns blocking on
 fn flag() -> std::path::PathBuf {
     crate::sdk::home().join("telemetry-blocked")
 }
 
-/// True in block mode. A file check, made only for telemetry paths.
+// Whether analytics calls are blocked right now
 pub fn blocking() -> bool {
     flag().exists()
 }
 
+// Turn blocking of analytics calls on or off
 pub fn set_blocking(on: bool) -> std::io::Result<()> {
     if on {
         std::fs::write(flag(), "")
@@ -50,6 +42,7 @@ pub fn set_blocking(on: bool) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
+    // Test: analytics paths match, chat paths do not
     #[test]
     fn analytics_yes_chats_no() {
         for (h, p) in [

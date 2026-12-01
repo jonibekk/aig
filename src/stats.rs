@@ -1,6 +1,3 @@
-//! Counts of what was caught. Never values: only how many, of which type,
-//! going to which AI service, and when. Kept in ~/.aiguard/stats.json.
-
 use crate::guard::Stats;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -10,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const RECENT: usize = 8;
 
+// Current time as Unix seconds, for timestamps
 pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
@@ -34,6 +32,7 @@ pub struct Recorder {
 }
 
 impl Recorder {
+    // Load saved counters from disk, or start empty
     pub fn load(path: Option<PathBuf>) -> Self {
         let mut d = Data { since: now(), ..Default::default() };
         if let Some(v) = path.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
@@ -55,6 +54,7 @@ impl Recorder {
         Recorder { path, d: Mutex::new(d) }
     }
 
+    // Write the counters to the stats file
     fn save(&self, d: &Data) {
         if let Some(p) = &self.path {
             let v = json!({
@@ -69,7 +69,7 @@ impl Recorder {
         }
     }
 
-    /// One scanned AI request. `stats` holds counts per type, no values.
+    // Count one scanned request by type and host
     pub fn record(&self, host: &str, stats: &Stats) {
         let mut d = self.d.lock().unwrap();
         d.scanned += 1;
@@ -87,6 +87,7 @@ impl Recorder {
         self.save(&d);
     }
 
+    // Count one blocked request and its reason
     pub fn record_block(&self, host: &str, reason: &str) {
         let mut d = self.d.lock().unwrap();
         d.blocked += 1;
@@ -97,14 +98,14 @@ impl Recorder {
 }
 
 impl Recorder {
-    /// An analytics call we dropped. Counted only: it's routine, not an alert.
+    // Count one dropped analytics call, routine not alert
     pub fn record_telemetry_dropped(&self) {
         let mut d = self.d.lock().unwrap();
         d.telemetry_dropped += 1;
         self.save(&d);
     }
 
-    /// A body we could not read (upload, unknown binary): forwarded, but counted.
+    // Count a request body we could not read
     pub fn record_unscanned(&self, host: &str, format: &str) {
         let mut d = self.d.lock().unwrap();
         d.unscanned += 1;
@@ -114,6 +115,7 @@ impl Recorder {
     }
 }
 
+// Clear all counters in the stats file
 pub fn reset(path: &std::path::Path) {
     let _ = std::fs::remove_file(path);
 }

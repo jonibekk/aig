@@ -1,19 +1,9 @@
 #!/bin/sh
-# aig installer for macOS and Linux.
-#
-#   curl -fsSL https://raw.githubusercontent.com/jonibekk/aig/main/install.sh | sh
-#
-# Downloads the prebuilt `aig` for this OS and CPU from the GitHub release,
-# checks its SHA-256, then runs `aig install` (which copies it to ~/.aiguard/bin,
-# puts it on your PATH and sets everything up). Run it again to update.
-#
-# Options (environment variables):
-#   AIG_VERSION=v0.4.0      a specific release instead of the latest
-#   AIG_DOWNLOAD_URL=...    another place that hosts the same files (an internal mirror)
 set -eu
 
 REPO="jonibekk/aig"
 
+# Download, verify and install aig for this machine
 main() {
     case "$(uname -s)" in
         Darwin) os=macos ;;
@@ -36,7 +26,6 @@ main() {
         base="https://github.com/$REPO/releases/download/$version"
     fi
 
-    # An earlier aig install whose daemon is stopped would break the download.
     case "${HTTPS_PROXY:-}${https_proxy:-}" in
         *127.0.0.1:8788*) unset HTTPS_PROXY https_proxy ;;
     esac
@@ -65,8 +54,9 @@ main() {
     printf '\n\033[1maig is installed.\033[0m Open a new terminal and run: aig status\n'
 }
 
+# Print a progress message prefixed with aig
 say() { printf 'aig: %s\n' "$1"; }
+# Print an error message and stop the installer
 fail() { printf 'aig: error: %s\n' "$1" >&2; exit 1; }
 
-# Everything is inside main, so a half-downloaded script runs nothing.
 main "$@"

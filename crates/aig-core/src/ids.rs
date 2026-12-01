@@ -1,78 +1,65 @@
-//! National IDs and bank numbers, by country.
-//!
-//! A pattern finds candidates; a validator (checksum, date, ranges) keeps only
-//! real ones, so random numbers in code and logs are left alone. IDs without a
-//! checksum, or too short to tell apart from other numbers, are only matched
-//! next to their label ("SSN:", "ИНН", "マイナンバーは"), in any letter case.
-//! A named group `v` marks the part to mask: the label stays readable.
-
 pub type Check = fn(&str) -> bool;
 
-/// Up to 12 non-digit characters between a label and its number: ": ", " is ", "は".
 macro_rules! gap {
     () => {
         r"[^\d\n]{0,12}?"
     };
 }
 
-/// (tag label, pattern, validator). Order matters only for overlapping shapes.
 pub const IDS: &[(&str, &str, Option<Check>)] = &[
-    // Uzbekistan: bare PINFL is caught earlier; this adds labeled ones written with spaces or dashes.
     ("PINFL", concat!(r"(?i)(?:\bpinfl\b|\bjshshir\b|пинфл|жшшир)", gap!(), r"(?P<v>[1-6](?:[ -]?\d){13})"), None),
-    // USA
     ("SSN", concat!(r"(?i)(?:\bssn\b|\bsocial security\b)", gap!(), r"(?P<v>\d{3}[- ]?\d{2}[- ]?\d{4})\b"), Some(ssn)),
     ("SSN", r"\b(?P<v>\d{3}-\d{2}-\d{4})\b", Some(ssn)),
-    // UK National Insurance number
     ("NINO", r"\b(?P<v>[A-CEGHJ-PR-TW-Z][A-CEGHJ-NPR-TW-Z] ?\d{2} ?\d{2} ?\d{2} ?[A-D])\b", Some(nino)),
-    // India
     ("PAN", r"\b[A-Z]{3}[ABCFGHLJPT][A-Z]\d{4}[A-Z]\b", None),
     ("AADHAAR", concat!(r"(?i)\baadhaa?r\b", gap!(), r"(?P<v>[2-9]\d{3}[ -]?\d{4}[ -]?\d{4})\b"), Some(verhoeff)),
     ("AADHAAR", r"\b(?P<v>[2-9]\d{3} \d{4} \d{4})\b", Some(verhoeff)),
-    // Japan
     ("MYNUMBER", concat!(r"(?i)(?:\bmy ?number\b|マイナンバー|個人番号)", gap!(), r"(?P<v>\d{4}[ -]?\d{4}[ -]?\d{4})\b"), Some(my_number)),
     ("MYNUMBER", r"\b(?P<v>\d{4}[ -]\d{4}[ -]\d{4})\b", Some(my_number)),
-    // Kazakhstan (birth date + checksum: rare enough to match bare)
     ("IIN", r"\b(?P<v>\d{12})\b", Some(iin)),
-    // Russia: 10-digit INN collides with Unix timestamps, so it needs its label.
     ("INN", concat!(r"(?i)(?:\binn\b|инн)", gap!(), r"(?P<v>\d{12}|\d{10})\b"), Some(inn)),
     ("INN", r"\b(?P<v>\d{12})\b", Some(inn)),
     ("SNILS", r"\b(?P<v>\d{3}[- ]?\d{3}[- ]?\d{3}[- ]?\d{2})\b", Some(snils)),
-    // Brazil, Turkey (two check digits each)
     ("CPF", r"\b(?P<v>\d{3}\.?\d{3}\.?\d{3}-?\d{2})\b", Some(cpf)),
     ("TCKN", r"\b(?P<v>[1-9]\d{10})\b", Some(tckn)),
-    // China resident ID, Korea RRN (no checksum since 2020: date + dash shape)
     ("CN_ID", r"\b(?P<v>\d{17}[\dXx])\b", Some(cn_id)),
     ("RRN", r"\b(?P<v>\d{6}-[1-8]\d{6})\b", Some(rrn)),
-    // Any country's IBAN
     ("IBAN", r"\b(?P<v>[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?)\b", Some(iban)),
 ];
 
+// The digits of a string, as numbers
 fn digits(s: &str) -> Vec<u32> {
     s.chars().filter_map(|c| c.to_digit(10)).collect()
 }
 
+// Join a few digits into one number
 fn num(d: &[u32]) -> u32 {
     d.iter().fold(0, |a, x| a * 10 + x)
 }
 
+// Whether a month and day are plausible
 fn date_ok(month: u32, day: u32) -> bool {
     (1..=12).contains(&month) && (1..=31).contains(&day)
 }
 
+// Sum of digits times their weights, for checksums
 fn weighted(d: &[u32], w: &[u32]) -> u32 {
     d.iter().zip(w).map(|(a, b)| a * b).sum()
 }
 
+// Validate a US Social Security number's structure
 fn ssn(s: &str) -> bool {
     let d = digits(s);
     let (area, group, serial) = (num(&d[0..3]), num(&d[3..5]), num(&d[5..9]));
     d.len() == 9 && area != 0 && area != 666 && area < 900 && group != 0 && serial != 0
 }
 
+// Validate a UK National Insurance number's prefix rules
 fn nino(s: &str) -> bool {
     !["BG", "GB", "NK", "KN", "TN", "NT", "ZZ"].contains(&&s[..2])
 }
 
+// Verhoeff checksum, used by India's Aadhaar numbers
 fn verhoeff(s: &str) -> bool {
     const D: [[u8; 10]; 10] = [
         [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 0, 6, 7, 8, 9, 5], [2, 3, 4, 0, 1, 7, 8, 9, 5, 6],
@@ -89,6 +76,7 @@ fn verhoeff(s: &str) -> bool {
     c == 0
 }
 
+// Validate a Japanese My Number check digit
 fn my_number(s: &str) -> bool {
     let d = digits(s);
     let sum: u32 = (1..=11).map(|n| d[11 - n] * if n <= 6 { n as u32 + 1 } else { n as u32 - 5 }).sum();
@@ -96,6 +84,7 @@ fn my_number(s: &str) -> bool {
     d.len() == 12 && d[11] == if r <= 1 { 0 } else { 11 - r }
 }
 
+// Validate a Kazakh IIN date and check digit
 fn iin(s: &str) -> bool {
     let d = digits(s);
     if !date_ok(num(&d[2..4]), num(&d[4..6])) || !(1..=6).contains(&d[6]) {
@@ -108,6 +97,7 @@ fn iin(s: &str) -> bool {
     c < 10 && c == d[11]
 }
 
+// Validate a Russian INN, 10 or 12 digits
 fn inn(s: &str) -> bool {
     let d = digits(s);
     let ck = |w: &[u32]| weighted(&d, w) % 11 % 10;
@@ -118,10 +108,11 @@ fn inn(s: &str) -> bool {
     }
 }
 
+// Validate a Russian SNILS number's check digits
 fn snils(s: &str) -> bool {
     let d = digits(s);
     if num(&d[0..9]) <= 1_001_998 {
-        return false; // the checksum only applies above this range
+        return false;
     }
     let sum = weighted(&d, &[9, 8, 7, 6, 5, 4, 3, 2, 1]);
     let c = match sum {
@@ -132,12 +123,14 @@ fn snils(s: &str) -> bool {
     c == num(&d[9..11])
 }
 
+// Validate a Brazilian CPF's two check digits
 fn cpf(s: &str) -> bool {
     let d = digits(s);
     let ck = |n: usize| weighted(&d[..n], &(2..=n as u32 + 1).rev().collect::<Vec<_>>()) * 10 % 11 % 10;
     d.iter().any(|&x| x != d[0]) && ck(9) == d[9] && ck(10) == d[10]
 }
 
+// Validate a Turkish TC Kimlik number's check digits
 fn tckn(s: &str) -> bool {
     let d: Vec<i32> = digits(s).into_iter().map(|x| x as i32).collect();
     let odd = d[0] + d[2] + d[4] + d[6] + d[8];
@@ -145,6 +138,7 @@ fn tckn(s: &str) -> bool {
     (odd * 7 - even).rem_euclid(10) == d[9] && d[..10].iter().sum::<i32>() % 10 == d[10]
 }
 
+// Validate a Chinese ID number's date and checksum
 fn cn_id(s: &str) -> bool {
     let d = digits(&s[..17]);
     let year = num(&d[6..10]);
@@ -154,11 +148,13 @@ fn cn_id(s: &str) -> bool {
         && b"10X98765432"[r as usize] == s.as_bytes()[17].to_ascii_uppercase()
 }
 
+// Validate a Korean resident registration number checksum
 fn rrn(s: &str) -> bool {
     let d = digits(s);
     date_ok(num(&d[2..4]), num(&d[4..6]))
 }
 
+// Validate an IBAN with the mod 97 check
 fn iban(s: &str) -> bool {
     let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
     if !(15..=34).contains(&s.len()) {
@@ -175,6 +171,7 @@ fn iban(s: &str) -> bool {
 mod tests {
     use super::*;
 
+    // Test: valid IDs pass, one wrong digit fails
     #[test]
     fn checksums_accept_real_and_reject_one_digit_off() {
         let cases: &[(Check, &str, &str)] = &[
@@ -199,11 +196,13 @@ mod tests {
         assert!(!cpf("111.111.111-11"), "all-same CPF is a known fake");
     }
 
+    // Redact a string for tests, or return it
     fn mask(s: &str) -> String {
         let mut st = crate::guard::Stats::new();
         crate::guard::Guard::new(b"test".to_vec()).redact_str(s, &mut st).unwrap_or_else(|| s.to_string())
     }
 
+    // Test: national IDs inside sentences are masked
     #[test]
     fn masks_ids_in_text() {
         let cases = [
@@ -234,6 +233,7 @@ mod tests {
         assert!(mask("SSN: 123-45-6789").starts_with("SSN: "), "the label stays readable");
     }
 
+    // Test: one ID, any format, one tag
     #[test]
     fn same_id_any_format_same_tag() {
         assert_eq!(mask("ssn 123-45-6789"), mask("ssn 123456789"));
@@ -242,6 +242,7 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    // Test: addresses masked, look-alike text left alone
     #[test]
     fn addresses_and_look_alikes() {
         for (input, want) in [
@@ -264,6 +265,7 @@ mod tests {
         }
     }
 
+    // Test: ordinary numbers and code are not masked
     #[test]
     fn leaves_ordinary_numbers_and_code_alone() {
         for s in [

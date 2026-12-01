@@ -1,11 +1,3 @@
-//! Is this network already doing TLS inspection?
-//!
-//! Connect to an AI host (through HTTPS_PROXY if set, honoring NO_PROXY),
-//! capture the certificate chain we are shown, then check it two ways:
-//!   - against the public web roots (Mozilla list)  -> passes: nobody in the middle
-//!   - against this machine's OS trust store       -> passes only: corporate inspection
-//!   - neither                                     -> untrusted middlebox (or attack)
-
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::CryptoProvider;
@@ -19,11 +11,8 @@ type BoxErr = Box<dyn std::error::Error + Send + Sync>;
 
 #[derive(Debug, PartialEq)]
 pub enum Verdict {
-    /// Chain verifies against public roots: no TLS inspection on this path.
     Public,
-    /// Chain verifies only against the OS store: a trusted corporate CA re-signs traffic.
     Inspected,
-    /// Chain verifies against neither.
     Untrusted,
 }
 
@@ -42,6 +31,7 @@ struct Capture {
 }
 
 impl ServerCertVerifier for Capture {
+    // Accept any certificate; we only read its chain
     fn verify_server_cert(
         &self,
         end_entity: &CertificateDer<'_>,
@@ -53,30 +43,34 @@ impl ServerCertVerifier for Capture {
         let mut c = self.chain.lock().unwrap();
         c.push(end_entity.clone().into_owned());
         c.extend(intermediates.iter().map(|i| i.clone().into_owned()));
-        // We only look; we never send anything over this connection.
         Ok(ServerCertVerified::assertion())
     }
+    // Accept TLS 1.2 signatures; detection only, not trust
     fn verify_tls12_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls12_signature(m, c, d, &self.provider.signature_verification_algorithms)
     }
+    // Accept TLS 1.3 signatures; detection only, not trust
     fn verify_tls13_signature(&self, m: &[u8], c: &CertificateDer<'_>, d: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
         rustls::crypto::verify_tls13_signature(m, c, d, &self.provider.signature_verification_algorithms)
     }
+    // Signature schemes offered during the detection handshake
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.provider.signature_verification_algorithms.supported_schemes()
     }
 }
 
+// First set environment variable among the given names
 fn env_any(names: &[&str]) -> Option<String> {
     names.iter().find_map(|n| std::env::var(n).ok()).filter(|v| !v.is_empty())
 }
 
+// Whether NO_PROXY says to reach this host directly
 fn bypasses_proxy(host: &str) -> bool {
     let list = env_any(&["NO_PROXY", "no_proxy"]).unwrap_or_default();
     list.split(',').map(|s| s.trim().trim_start_matches("*.").trim_start_matches('.')).filter(|s| !s.is_empty()).any(|p| host == p || host.ends_with(&format!(".{p}")))
 }
 
-/// TCP to host:443, directly or via an HTTP CONNECT proxy.
+// Open TCP to a host, maybe via proxy
 pub async fn connect(host: &str, port: u16) -> Result<(TcpStream, Option<String>), BoxErr> {
     let proxy = env_any(&["HTTPS_PROXY", "https_proxy"]).filter(|_| !bypasses_proxy(host));
     let Some(p) = proxy else {
@@ -101,12 +95,14 @@ pub async fn connect(host: &str, port: u16) -> Result<(TcpStream, Option<String>
     Ok((s, Some(addr)))
 }
 
+// Read a certificate's issuer name for display
 fn issuer_of(der: &CertificateDer<'_>) -> String {
     x509_parser::parse_x509_certificate(der.as_ref())
         .map(|(_, c)| c.issuer().to_string())
         .unwrap_or_else(|_| "<unparseable>".into())
 }
 
+// Find out whether TLS to host is intercepted
 pub async fn detect(host: &str) -> Result<Detection, BoxErr> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let (tcp, via_proxy) = connect(host, 443).await?;
@@ -151,6 +147,7 @@ pub async fn detect(host: &str) -> Result<Detection, BoxErr> {
     })
 }
 
+// Print a detection result in plain words
 pub fn print(d: &Detection) {
     let path = d.via_proxy.as_ref().map(|p| format!("via proxy {p}")).unwrap_or_else(|| "direct".into());
     let what = match d.verdict {

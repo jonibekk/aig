@@ -1,12 +1,3 @@
-//! Local MITM proxy with our own CA. Clients set HTTPS_PROXY to us.
-//!
-//!   CONNECT to an AI host  -> we terminate TLS with a cert for that host,
-//!                             signed by our CA, mask the request, forward it.
-//!   CONNECT to anything else -> blind TCP tunnel, never decrypted.
-//!
-//! Upstream we trust both public roots and the OS store, so we also work
-//! behind a corporate TLS-inspecting firewall (chained interception).
-
 use crate::guard::{ai_host_list, is_ai_host};
 use crate::proxy::{proxy, Ctx, Shared};
 use axum::Router;
@@ -32,7 +23,7 @@ pub struct Mitm {
     pub home: PathBuf,
 }
 
-/// Load our CA from `dir`, or create it on first run.
+// Load our CA from disk or create it
 pub fn load_or_create(dir: &Path) -> Result<Mitm, BoxErr> {
     std::fs::create_dir_all(dir)?;
     let cert_path = dir.join("ca.pem");
@@ -41,8 +32,6 @@ pub fn load_or_create(dir: &Path) -> Result<Mitm, BoxErr> {
         let mut p = CertificateParams::new(Vec::<String>::new())?;
         p.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
         p.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign, KeyUsagePurpose::DigitalSignature];
-        // Name constraints: this CA can only vouch for AI domains. Even if the
-        // key is stolen, a certificate it signs for any other site is rejected.
         p.name_constraints = Some(NameConstraints {
             permitted_subtrees: ai_host_list().into_iter().map(GeneralSubtree::DnsName).collect(),
             excluded_subtrees: vec![],
@@ -66,17 +55,17 @@ pub fn load_or_create(dir: &Path) -> Result<Mitm, BoxErr> {
         eprintln!("[aiguard] created a new CA at {}", cert_path.display());
     }
     let ca_key = KeyPair::from_pem(&std::fs::read_to_string(&key_path)?)?;
-    // Rebuild a signing handle with the same subject and key as the CA on disk.
     let ca_cert = CertificateParams::from_ca_cert_pem(&std::fs::read_to_string(&cert_path)?)?.self_signed(&ca_key)?;
     Ok(Mitm { ca_cert, ca_key, cache: Mutex::new(HashMap::new()), ca_path: cert_path, home: dir.to_path_buf() })
 }
 
 impl Mitm {
-    /// `aiguard disable` drops this file: we then pass everything through untouched.
+    // Whether masking is on, no disabled flag file
     pub fn enabled(&self) -> bool {
         !self.home.join("disabled").exists()
     }
 
+    // TLS server config for a host, cached
     fn config_for(&self, host: &str) -> Result<Arc<ServerConfig>, BoxErr> {
         if let Some(c) = self.cache.lock().unwrap().get(host) {
             return Ok(c.clone());
@@ -102,6 +91,7 @@ impl Mitm {
     }
 }
 
+// Split a CONNECT target into host and port
 fn split_host_port(target: &str) -> (String, u16) {
     match target.rsplit_once(':') {
         Some((h, p)) if p.parse::<u16>().is_ok() => (h.trim_matches(['[', ']']).to_string(), p.parse().unwrap()),
@@ -109,8 +99,7 @@ fn split_host_port(target: &str) -> (String, u16) {
     }
 }
 
-/// PAC file for browsers: only AI domains go through aiguard, everything else
-/// goes direct, so aiguard never even sees the user's other traffic.
+// PAC file sending only AI domains through aig
 pub fn pac(listen: &str) -> String {
     let hosts = ai_host_list().iter().map(|h| format!("\"{h}\"")).collect::<Vec<_>>().join(", ");
     format!(
@@ -118,6 +107,7 @@ pub fn pac(listen: &str) -> String {
     )
 }
 
+// Serve one client: CONNECT, PAC file or status
 async fn handle(mut sock: TcpStream, shared: Arc<Shared>, mitm: Arc<Mitm>, listen: Arc<str>) -> Result<(), BoxErr> {
     let mut buf = Vec::with_capacity(1024);
     let mut tmp = [0u8; 1024];
@@ -158,21 +148,18 @@ async fn handle(mut sock: TcpStream, shared: Arc<Shared>, mitm: Arc<Mitm>, liste
         let tls = tokio_rustls::TlsAcceptor::from(mitm.config_for(&host)?).accept(sock).await?;
         let upstream = if port == 443 { format!("https://{host}") } else { format!("https://{host}:{port}") };
         let app = Router::new().fallback(proxy).with_state(Ctx { shared, upstream });
-        // Web apps send large headers (ChatGPT: bearer token, split session
-        // cookies, sentinel tokens); hyper's HTTP/2 default of 16 KB answers 431.
         let mut server = hyper_util::server::conn::auto::Builder::new(TokioExecutor::new());
         server.http1().max_buf_size(1 << 20);
         server.http2().max_header_list_size(256 * 1024);
-        // with upgrades: a WebSocket handshake becomes a tunnel (see ws.rs)
         server.serve_connection_with_upgrades(TokioIo::new(tls), TowerToHyperService::new(app)).await?;
     } else {
-        // Not an AI host: we never see inside. Bytes in, bytes out.
         let (mut up, _) = crate::detect::connect(&host, port).await?;
         let _ = tokio::io::copy_bidirectional(&mut sock, &mut up).await;
     }
     Ok(())
 }
 
+// Accept proxy connections, handling each in a task
 pub async fn run(listen: &str, shared: Arc<Shared>, mitm: Arc<Mitm>) -> Result<(), BoxErr> {
     let l = TcpListener::bind(listen).await?;
     let listen_arc: Arc<str> = Arc::from(listen);

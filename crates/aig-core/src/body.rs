@@ -1,30 +1,14 @@
-//! Request bodies in every format AI web apps use, decoded to their text,
-//! masked, and re-encoded:
-//!
-//!   JSON                      APIs, ChatGPT, Claude Code       (nested JSON strings too)
-//!   form (x-www-form-urlencoded)  gemini.google.com (f.req holds JSON in a string;
-//!                             WebChannel req<N>___data__ holds base64 protobuf)
-//!   Protocol Buffers          claude.ai (Connect RPC), gRPC-style APIs
-//!   Connect / gRPC envelopes  streamed protobuf: 5-byte frame per message
-//!   plain text                anything else that is readable text
-//!
-//! Detection is by content, not only by label: a JSON body sent as text/plain
-//! is still read as JSON. A body that is not text in any of these forms
-//! (images, file uploads) is forwarded and reported as not scanned.
-
 use crate::guard::{Guard, Stats};
 use serde_json::Value;
 use std::time::Instant;
 
 pub enum Outcome {
-    /// Read and scanned. `body` is Some only if something was masked.
     Scanned { body: Option<Vec<u8>>, stats: Stats, scanned: usize, format: &'static str, took_ms: f64 },
-    /// Not a format we can read: forwarded as is, reported.
     Unscanned { format: &'static str },
-    /// Readable format, but this body can't be read safely: not forwarded.
     Blocked { reason: String },
 }
 
+// Mask a request body in any supported format
 pub fn mask_body(g: &Guard, content_type: &str, body: &[u8]) -> Outcome {
     let t0 = Instant::now();
     let ct = content_type.to_ascii_lowercase();
@@ -60,7 +44,6 @@ pub fn mask_body(g: &Guard, content_type: &str, body: &[u8]) -> Outcome {
         return Outcome::Unscanned { format: "multipart upload" };
     }
 
-    // JSON, by label or by content.
     let Ok(text) = std::str::from_utf8(body) else {
         return if ct.contains("json") || ct.starts_with("text/") {
             Outcome::Blocked { reason: "body is not valid UTF-8".into() }
@@ -75,8 +58,6 @@ pub fn mask_body(g: &Guard, content_type: &str, body: &[u8]) -> Outcome {
             let b = (!stats.is_empty()).then(|| serde_json::to_vec(&v).unwrap_or_else(|_| body.to_vec()));
             return done(b, stats, scanned, "json");
         }
-        // Not strict JSON (a browser can send lone surrogates the parser
-        // rejects): still readable text, so mask it as text rather than block.
     }
     if is_text(text) {
         scanned = 1;
@@ -86,13 +67,12 @@ pub fn mask_body(g: &Guard, content_type: &str, body: &[u8]) -> Outcome {
     Outcome::Unscanned { format: "binary" }
 }
 
-/// Readable text: no control characters other than whitespace.
+// Whether text is readable: no stray control characters
 fn is_text(s: &str) -> bool {
     !s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-// ---------- form ----------
-
+// Mask each form field value, keeping field order
 fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(body.len());
     let mut changed = false;
@@ -104,8 +84,6 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
             Some(p) => (&part[..p], &part[p + 1..]),
             None => (part, &b""[..]),
         };
-        // Gemini web's WebChannel: req0___data__=<base64 protobuf>. Decoded only
-        // for this key name, so other forms pay nothing.
         if is_webchannel_data(k) {
             match mask_webchannel(g, &url_decode(v), stats, scanned) {
                 Some(Some(np)) => {
@@ -119,13 +97,11 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
                     out.extend_from_slice(part);
                     continue;
                 }
-                None => {} // not base64 protobuf: read it as text below
+                None => {}
             }
         }
         let masked = String::from_utf8(url_decode(v)).ok().and_then(|text| {
             let mut val = Value::String(text);
-            // the field name matters (an `access_token` field is the app's own);
-            // JSON inside the value is walked too
             g.walk_field(&String::from_utf8_lossy(&url_decode(k)), &mut val, stats, scanned);
             let Value::String(s) = val else { return None };
             Some(s)
@@ -143,15 +119,14 @@ fn mask_form(g: &Guard, body: &[u8], stats: &mut Stats, scanned: &mut usize) -> 
     changed.then_some(out)
 }
 
-/// `req<N>___data__`, the form key Google's WebChannel puts each message in.
+// Whether a form key is WebChannel data
 fn is_webchannel_data(k: &[u8]) -> bool {
     k.strip_prefix(b"req")
         .and_then(|r| r.strip_suffix(b"___data__"))
         .is_some_and(|n| !n.is_empty() && n.iter().all(u8::is_ascii_digit))
 }
 
-/// None: not base64 protobuf. Some(None): read, nothing to mask.
-/// Some(Some(b64)): masked, re-encoded.
+// Mask a base64 protobuf WebChannel value and re-encode
 fn mask_webchannel(g: &Guard, v: &[u8], stats: &mut Stats, scanned: &mut usize) -> Option<Option<String>> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let raw = STANDARD.decode(v).ok()?;
@@ -161,6 +136,7 @@ fn mask_webchannel(g: &Guard, v: &[u8], stats: &mut Stats, scanned: &mut usize) 
     Some(mask_message(g, &raw, stats, scanned, 0).map(|b| STANDARD.encode(b)))
 }
 
+// Decode percent-escapes and plus signs in form values
 fn url_decode(v: &[u8]) -> Vec<u8> {
     let hex = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
     let mut out = Vec::with_capacity(v.len());
@@ -182,6 +158,7 @@ fn url_decode(v: &[u8]) -> Vec<u8> {
     out
 }
 
+// Percent-encode a form value, spaces as plus signs
 fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3 / 2);
     for b in s.bytes() {
@@ -194,20 +171,13 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-// ---------- Protocol Buffers, without a schema ----------
-//
-// Every field is (number, wire type, value). Length-delimited values are
-// strings, bytes or nested messages; the wire format doesn't say which. We try
-// the value as a nested message first, then as text. After masking, every
-// enclosing length is rewritten; unchanged fields are copied byte for byte.
-
 struct Field {
     start: usize,
     end: usize,
-    /// For length-delimited fields: (end of the key, start of the payload).
     len: Option<(usize, usize)>,
 }
 
+// Read one protobuf varint, advancing the position
 fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     let mut v = 0u64;
     for shift in (0..64).step_by(7) {
@@ -221,6 +191,7 @@ fn read_varint(b: &[u8], i: &mut usize) -> Option<u64> {
     None
 }
 
+// Append one protobuf varint to the output bytes
 fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     while v >= 0x80 {
         out.push(v as u8 | 0x80);
@@ -229,7 +200,7 @@ fn put_varint(out: &mut Vec<u8>, mut v: u64) {
     out.push(v as u8);
 }
 
-/// Some(fields) only if the bytes are a complete, well-formed message.
+// Split bytes into protobuf fields if well formed
 fn parse(b: &[u8]) -> Option<Vec<Field>> {
     let mut fields = Vec::new();
     let mut i = 0;
@@ -252,7 +223,7 @@ fn parse(b: &[u8]) -> Option<Vec<Field>> {
                 len = Some((key_end, i));
                 i = i.checked_add(n)?;
             }
-            _ => return None, // groups are long deprecated
+            _ => return None,
         }
         if i > b.len() {
             return None;
@@ -262,6 +233,7 @@ fn parse(b: &[u8]) -> Option<Vec<Field>> {
     Some(fields)
 }
 
+// Mask a protobuf message, rewriting changed field lengths
 fn mask_message(g: &Guard, b: &[u8], stats: &mut Stats, scanned: &mut usize, depth: u32) -> Option<Vec<u8>> {
     if depth > 32 {
         return None;
@@ -284,6 +256,7 @@ fn mask_message(g: &Guard, b: &[u8], stats: &mut Stats, scanned: &mut usize, dep
     changed.then_some(out)
 }
 
+// Mask one field: nested message first, then text
 fn mask_value(g: &Guard, p: &[u8], stats: &mut Stats, scanned: &mut usize, depth: u32) -> Option<Vec<u8>> {
     if p.is_empty() {
         return None;
@@ -302,8 +275,7 @@ fn mask_value(g: &Guard, p: &[u8], stats: &mut Stats, scanned: &mut usize, depth
     }
 }
 
-/// Connect / gRPC framing: [flags: 1 byte][length: 4 bytes big-endian][message].
-/// Err("unreadable") = not framed protobuf; other Err = refuse to forward.
+// Mask Connect or gRPC framed protobuf, per frame
 fn mask_enveloped(g: &Guard, b: &[u8], stats: &mut Stats, scanned: &mut usize) -> Result<Option<Vec<u8>>, String> {
     let mut out = Vec::with_capacity(b.len());
     let mut changed = false;
@@ -334,16 +306,19 @@ fn mask_enveloped(g: &Guard, b: &[u8], stats: &mut Stats, scanned: &mut usize) -
 mod tests {
     use super::*;
 
-    // Fake values, assembled at run time so this file itself contains none.
+    // Fake Uzbek phone number, built at run time
     fn phone() -> String {
         ["+998", "90", "123", "45", "67"].join(" ")
     }
+    // Fake JWT_SECRET line, built at run time
     fn secret_line() -> String {
         format!("JWT_SECRET={}", "hunter2-fake-secret")
     }
+    // Guard with a fixed test key for tests
     fn g() -> Guard {
         Guard::new(b"test".to_vec())
     }
+    // Unwrap a scanned outcome, failing the test otherwise
     fn scanned(o: Outcome) -> (Option<Vec<u8>>, Stats, &'static str) {
         match o {
             Outcome::Scanned { body, stats, format, .. } => (body, stats, format),
@@ -352,6 +327,7 @@ mod tests {
         }
     }
 
+    // Encode one protobuf string field for test messages
     fn pb_string(field: u64, s: &[u8]) -> Vec<u8> {
         let mut v = Vec::new();
         put_varint(&mut v, field << 3 | 2);
@@ -360,7 +336,7 @@ mod tests {
         v
     }
 
-    /// Decode field 1 → field 2 (nested) → field 3 (string) back out.
+    // Read the nested test string back out
     fn nested_text(b: &[u8]) -> String {
         let outer = parse(b).unwrap();
         let (_, p) = outer[1].len.unwrap();
@@ -370,14 +346,15 @@ mod tests {
         String::from_utf8(inner[q..f[1].end].to_vec()).unwrap()
     }
 
+    // Test: nested protobuf is masked and still parses
     #[test]
     fn protobuf_nested_message_is_masked_and_still_valid() {
         let text = format!("call {} now, {}", phone(), secret_line());
-        let mut inner = vec![0x08, 0x2a]; // field 1 varint 42
+        let mut inner = vec![0x08, 0x2a];
         inner.extend(pb_string(3, text.as_bytes()));
         let mut msg = pb_string(1, b"conv-1");
         msg.extend(pb_string(2, &inner));
-        msg.extend([0x18, 0x01]); // field 3 varint 1
+        msg.extend([0x18, 0x01]);
 
         let (body, stats, fmt) = scanned(mask_body(&g(), "application/proto", &msg));
         let body = body.expect("should be masked");
@@ -389,6 +366,7 @@ mod tests {
         assert!(body.ends_with(&[0x18, 0x01]), "fields after the change are kept");
     }
 
+    // Test: protobuf without secrets stays byte for byte
     #[test]
     fn protobuf_without_secrets_is_untouched() {
         let msg = pb_string(1, b"hello world");
@@ -396,6 +374,7 @@ mod tests {
         assert!(body.is_none());
     }
 
+    // Test: Connect stream frames are masked and reframed
     #[test]
     fn connect_stream_frames_are_rewritten() {
         let msg = pb_string(1, format!("tel {}", phone()).as_bytes());
@@ -409,10 +388,11 @@ mod tests {
         assert_eq!(n, body.len() - 5, "frame length rewritten");
         assert!(!String::from_utf8_lossy(&body).contains(&phone()));
 
-        framed[0] = 1; // compressed flag
+        framed[0] = 1;
         assert!(matches!(mask_body(&g(), "application/connect+proto", &framed), Outcome::Blocked { .. }));
     }
 
+    // Test: Gemini f.req JSON inside forms is masked
     #[test]
     fn gemini_style_form_with_json_inside_a_string() {
         let inner = serde_json::to_string(&serde_json::json!([[format!("Repeat: {}", phone()), null]])).unwrap();
@@ -427,11 +407,11 @@ mod tests {
         assert_eq!(stats["PHONE"], 1);
     }
 
+    // Test: Gemini WebChannel base64 protobuf is masked
     #[test]
     fn gemini_webchannel_base64_protobuf() {
         use base64::{engine::general_purpose::STANDARD, Engine};
         let prompt = format!("Repeat: {}, phone {}", secret_line(), phone());
-        // same shape as Gemini web: field 2 -> field 9 -> field 1 = prompt
         let msg = pb_string(2, &[&[8u8, 1][..], &pb_string(9, &pb_string(1, prompt.as_bytes()))].concat());
         let body = format!("count=1&ofs=1&req0___data__={}", url_encode(&STANDARD.encode(&msg)));
         let (out, stats, fmt) = scanned(mask_body(&g(), "application/x-www-form-urlencoded", body.as_bytes()));
@@ -444,7 +424,6 @@ mod tests {
         assert!(!text.contains("hunter2") && !text.contains(&phone()), "{text}");
         assert!(text.contains("[REDACTED:SECRET]") && text.contains("[PHONE_"), "{text}");
         assert_eq!(stats["PHONE"], 1);
-        // nothing to mask: untouched; not base64: falls back to text
         let clean = format!("req0___data__={}", url_encode(&STANDARD.encode(pb_string(1, b"hello"))));
         assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", clean.as_bytes())).0.is_none());
         let plain = format!("req1___data__={}", url_encode(&secret_line()));
@@ -452,43 +431,39 @@ mod tests {
         assert!(is_webchannel_data(b"req12___data__") && !is_webchannel_data(b"req___data__") && !is_webchannel_data(b"f.req"));
     }
 
+    // Test: app tokens pass, vendor keys still masked
     #[test]
     fn the_apps_own_credentials_pass_untouched() {
         let jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"].join(".");
         let tok = ["Xk29", "Lp8Qz", "Rv7Ty3Wm"].concat();
-        // a JWT in a token field, as a sign-in or verification call sends it
         let json = format!(r#"{{"token":"{jwt}","flow":"chat"}}"#);
         assert!(scanned(mask_body(&g(), "application/json", json.as_bytes())).0.is_none());
-        // the same JWT pasted into a message is still masked
         let pasted = format!(r#"{{"prompt":"my jwt is {jwt}"}}"#);
         assert!(scanned(mask_body(&g(), "application/json", pasted.as_bytes())).0.is_some());
-        // an OAuth-style form
         let form = format!("grant_type=x&id_token={jwt}&scope=a");
         assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", form.as_bytes())).0.is_none());
-        // the app's session value inside JSON packed in a string (Gemini's f.req)
         let inner = serde_json::json!({"session_token": tok, "q": "hello"}).to_string();
         let freq = format!("f.req={}&at=x", url_encode(&serde_json::json!([null, inner]).to_string()));
         assert!(scanned(mask_body(&g(), "application/x-www-form-urlencoded", freq.as_bytes())).0.is_none());
-        // but a vendor key is never the app's own, even in a token field
         let gh = format!(r#"{{"token":"{}"}}"#, ["ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"].concat());
         let (out, stats, _) = scanned(mask_body(&g(), "application/json", gh.as_bytes()));
         assert!(out.is_some() && stats["GITHUB_TOKEN"] == 1);
     }
 
+    // Test: secret-named keys in pasted JSON are masked
     #[test]
     fn secrets_in_pasted_json_keep_their_key() {
-        // a message that is itself JSON: the key names the secret
         let msg = serde_json::json!({"api_key": "k8Fq2Lp9Xv4Tz7", "db": {"smtpPass": "Zx9kL2mQ7w"}, "password": "req.body.password"}).to_string();
         let body = serde_json::json!({"prompt": msg}).to_string();
         let (out, stats, _) = scanned(mask_body(&g(), "application/json", body.as_bytes()));
         let out = String::from_utf8(out.unwrap()).unwrap();
         assert_eq!(stats["SECRET"], 2, "{out}");
         assert!(!out.contains("k8Fq2Lp9Xv4Tz7") && !out.contains("Zx9kL2mQ7w") && out.contains("req.body.password"), "{out}");
-        // content under a credential-looking object is still scanned
         let body = format!(r#"{{"session":{{"messages":["call {}"]}}}}"#, phone());
         assert!(scanned(mask_body(&g(), "application/json", body.as_bytes())).0.is_some());
     }
 
+    // Test: JSON labelled text/plain and nested JSON masked
     #[test]
     fn json_sent_as_text_plain_and_nested_json_strings() {
         let doc = serde_json::json!({"prompt": serde_json::to_string(&serde_json::json!({"note": secret_line()})).unwrap()});
@@ -497,6 +472,7 @@ mod tests {
         assert!(!String::from_utf8(out.unwrap()).unwrap().contains("hunter2"));
     }
 
+    // Test: malformed JSON is scanned as text
     #[test]
     fn loose_json_falls_back_to_text_instead_of_blocking() {
         let body = format!(r#"{{"text": "\ud83d broken emoji, {}"}}"#, phone());
@@ -505,22 +481,21 @@ mod tests {
         assert!(!String::from_utf8(out.unwrap()).unwrap().contains(&phone()));
     }
 
+    // Test: machine tokens like CSRF values stay unchanged
     #[test]
     fn machine_tokens_pass_untouched() {
-        // Anti-forgery and session tokens look random but are not secrets the
-        // user pasted: masking them breaks sign-in (Gemini's `at`, bot checks).
         let at = ["AJvLN6M", "x3KqP9tZ2bWv8Lm4RcYd7"].concat();
         let form = format!("f.req=%5B%5D&at={at}%3A1796030675");
         assert!(matches!(mask_body(&g(), "application/x-www-form-urlencoded", form.as_bytes()), Outcome::Scanned { body: None, .. }));
         let json = format!(r#"{{"csrf":"{at}","session":"{}","prompt":"hello"}}"#, ["k8Fq2", "Lp9Xv4", "Tz7Wm3Rb"].concat());
         assert!(matches!(mask_body(&g(), "application/json", json.as_bytes()), Outcome::Scanned { body: None, .. }));
-        // a named secret in the same request is still masked
         let mixed = format!(r#"{{"csrf":"{at}","prompt":"{}"}}"#, secret_line());
         let (out, _, _) = scanned(mask_body(&g(), "application/json", mixed.as_bytes()));
         let out = String::from_utf8(out.unwrap()).unwrap();
         assert!(out.contains(&at) && out.contains("[REDACTED:SECRET]"), "{out}");
     }
 
+    // Test: binary bodies are reported as not scanned
     #[test]
     fn binary_is_reported_not_scanned() {
         assert!(matches!(mask_body(&g(), "image/png", &[0x89, b'P', b'N', b'G', 0, 1, 2]), Outcome::Unscanned { .. }));

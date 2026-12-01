@@ -1,15 +1,9 @@
 #!/bin/sh
-# Render the package manifests for one release from its SHA256SUMS.
-#
-#   packaging/render.sh 0.7.3 dist/SHA256SUMS out/
-#
-# Writes out/aig.rb (Homebrew), out/winget/*.yaml (winget, first submission or
-# a manual update) and out/nfpm-amd64.yaml, out/nfpm-arm64.yaml (Linux packages,
-# expecting the binaries in dist/).
 set -eu
 version="${1#v}"; sums="$2"; out="$3"
 here="$(cd "$(dirname "$0")" && pwd)"
 dist="$(cd "$(dirname "$sums")" && pwd)"
+# Look up one release file checksum in SHA256SUMS
 sha() {
     s="$(awk -v f="$1" '$2 == f || $2 == "*" f { print $1 }' "$sums")"
     [ -n "$s" ] || { echo "render.sh: no checksum for $1 in $sums" >&2; exit 1; }
