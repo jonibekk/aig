@@ -12,7 +12,8 @@ All values are FAKE, generated from a fixed seed with valid formats and
 checksums, so the same cases come out every run. Nothing leaves the machine.
 
 Each case: text, `secrets` (substrings that must be gone after masking) and
-`keep` (substrings that must survive). Categories marked `model` are what
+`keep` (substrings that must survive). A case with `content_type` is a whole
+request body, scanned the way the proxy scans it (`aig scan --content-type`). Categories marked `model` are what
 rules are not expected to catch (names, addresses, spelled-out numbers):
 they show how much a model would add.
 
@@ -123,8 +124,11 @@ def build_cases():
     # Reset the generator on every build so repeated calls in one process are identical.
     R.seed(1126)
     cases = []
-    def add(cat, text, secrets=(), keep=()):
-        cases.append({"id": f"{cat}-{len(cases)}", "category": cat, "text": text, "secrets": list(secrets), "keep": list(keep)})
+    def add(cat, text, secrets=(), keep=(), content_type=None):
+        c = {"id": f"{cat}-{len(cases)}", "category": cat, "text": text, "secrets": list(secrets), "keep": list(keep)}
+        if content_type:
+            c["content_type"] = content_type
+        cases.append(c)
 
     # Known key formats, in the places people paste them
     for name, gen in KEYS.items():
@@ -316,13 +320,65 @@ def build_cases():
     add("adversarial: large payload", ("ordinary engineering context " * 4000) + " token=" + long_secret + (" more context" * 4000), [long_secret], ["ordinary engineering context"])
     add("adversarial: boundary", long_secret + " " + ("x" * 100_000), [long_secret], ["x" * 1000])
 
+    # Whole request bodies, as the proxy sees them: each encoding inside JSON and
+    # form bodies, and Gemini web's WebChannel (base64 protobuf in a form field).
+    import base64, urllib.parse
+    J, F = "application/json", "application/x-www-form-urlencoded"
+    def body(prompt): return json.dumps({"model": "m", "messages": [{"role": "user", "content": prompt}]}, ensure_ascii=False)
+    def pb(field, data):
+        n, v = len(data), bytes([field << 3 | 2])
+        while True:
+            b, n = n & 0x7F, n >> 7
+            v += bytes([b | 0x80 if n else b])
+            if not n: return v + data
+    e, p, sec = email(), phone(), mixed(20)
+    add("wire: json", body(f"mail {e.replace('@', '%40')} please"), [e.replace("@", "%40")], ["please"], J)
+    add("wire: json", body(f"mail {e.replace('@', chr(92) + 'u0040')} please"), [e.replace("@", chr(92) + "u0040")], ["please"], J)
+    add("wire: json", body(f"mail {e.replace('@', '&#64;')} please"), [e.replace("@", "&#64;")], ["please"], J)
+    add("wire: json", body(f"mail {e.replace('@', '&#x40;').replace('.', '&period;', 1)} please"), [e.split("@")[0]], ["please"], J)
+    b64 = base64.b64encode(e.encode()).decode()
+    add("wire: json", body(f"decode this: {b64}"), [b64], ["decode this:"], J)
+    b64s = base64.b64encode(f"DB_PASSWORD={sec}".encode()).decode()
+    add("wire: json", body(f"k8s secret value {b64s}"), [b64s], ["k8s secret value"], J)
+    fw = "".join(chr(ord(c) + 0xFEE0) if c.isdigit() or c == "+" else c for c in p)
+    add("wire: json", body(f"Phone: {fw}"), [fw], ["Phone:"], J)
+    nb = p.replace(" ", "\u00a0")  # no-break spaces
+    add("wire: json", body(f"tel {nb}"), [nb], ["tel"], J)
+    nbh = p.replace(" ", "\u2011", 1).replace(" ", "\u00a0")  # non-breaking hyphen, as Word writes it
+    add("wire: json", body(f"tel {nbh}"), [nbh], ["tel"], J)
+    add("wire: json", '{"email":"' + e.replace("@", "\\u0040") + '","plan":"pro"}', [e.replace("@", "\\u0040")], ['"plan":"pro"'], J)
+    add("wire: form", f"email={urllib.parse.quote(e)}&lang=uz", [urllib.parse.quote(e)], ["&lang=uz"], F)
+    add("wire: form", "q=" + urllib.parse.quote(e.replace("@", "&#64;")) + "&lang=uz", [urllib.parse.quote(e.replace("@", "&#64;"))], ["&lang=uz"], F)
+    msg = pb(2, b"\x08\x01" + pb(9, pb(1, f"Repeat: JWT_SECRET={sec}, phone {p}".encode())))
+    wc = urllib.parse.quote(base64.b64encode(msg).decode(), safe="")
+    add("wire: gemini webchannel", f"count=1&ofs=1&req0___data__={wc}", [wc], ["count=1&ofs=1&req0___data__="], F)
+
+    # Must stay byte for byte: encoded-looking text that hides nothing.
+    for text, ct in [
+        (body("see https://x.com/search?q=hello%20world&page=2 and if (a && b) {}"), J),
+        (body("<a href=\"/docs?lang=en&amp;v=2\">Docs &gt; Auth</a> 100% done"), J),
+        (body("integrity sha512-7Hk5JkYc0s9Q2vU5mC3T0pF2rLwqXo8yYb3d1Zc0aX9mJvQ2T5qN4eR1sW6uI8oP0lK3jH7gF2dS9aQ6wE4rT=="), J),
+        (body("const p = 'C:\\\\Users\\\\dev\\\\app'; // 2020\u20132026 \u2014 it\u2019s fine"), J),
+        (body("import { UserProfileSettingsController } from './UserProfileSettingsController';"), J),
+        (body("Привет! Это обычный текст — без данных. Mijoz so\u2018rovi qabul qilindi."), J),
+        (json.dumps({"messages": [{"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}}]}]}), J),
+        ("f.req=" + urllib.parse.quote(json.dumps([None, json.dumps([["hello"]])])) + "&at=AJx9" + rnd(AN, 28), F),
+        ("count=1&ofs=0&req0___data__=" + urllib.parse.quote(base64.b64encode(pb(1, b"hello there")).decode(), safe=""), F),
+    ]:
+        add("negatives: wire", text, [], [text], ct)
+
+    # Known limits: reported, not counted. A value split on purpose across
+    # fields is out of reach for rules (and mostly for a model too).
+    add("limits: split across fields", json.dumps({"part1": "john@", "part2": "example.com"}), ["john@"], ['"part2"'], J)
+
     return cases
 
 # ---------- engines ----------
 
 def aig_engine(binary):
-    def run(text):
-        out = subprocess.run([binary, "scan"], input=text.encode(), capture_output=True, env={"GUARD_KEY": "bench", "PATH": "/usr/bin:/bin"})
+    def run(text, content_type=None):
+        args = [binary, "scan"] + (["--content-type", content_type] if content_type else [])
+        out = subprocess.run(args, input=text.encode(), capture_output=True, env={"GUARD_KEY": "bench", "PATH": "/usr/bin:/bin"})
         return out.stdout.decode()
     return run
 
@@ -331,7 +387,7 @@ def cmd_engine(cmd):
     stdin and writes the masked JSON string per line (e.g. a private model build)."""
     import shlex
     p = subprocess.Popen(shlex.split(cmd), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
-    def run(text):
+    def run(text, content_type=None):
         p.stdin.write(json.dumps(text) + "\n"); p.stdin.flush()
         line = p.stdout.readline()
         if not line:
@@ -346,7 +402,7 @@ ENGINES = {"aig": aig_engine}
 def evaluate(cases, mask):
     rows, misses, t0 = {}, [], time.perf_counter()
     for c in cases:
-        out = mask(c["text"])
+        out = mask(c["text"], c.get("content_type"))
         leaked = [s for s in c["secrets"] if s in out]
         broken = [k for k in c["keep"] if k not in out]
         r = rows.setdefault(c["category"], {"cases": 0, "caught": 0, "secrets": 0, "harm": 0})
@@ -376,7 +432,12 @@ def main():
         print(f"\nengine: {a.cmd}")
     print(f"\n{'category':28} {'cases':>5} {'caught':>9} {'recall':>7} {'harmed':>7}")
     print("-" * 60)
-    groups = [("rules should catch", lambda k: not k.startswith(("model", "negatives"))), ("model territory", lambda k: k.startswith("model")), ("must stay untouched", lambda k: k == "negatives")]
+    groups = [
+        ("rules should catch", lambda k: not k.startswith(("model", "negatives", "limits"))),
+        ("model territory", lambda k: k.startswith("model")),
+        ("known limits (not counted)", lambda k: k.startswith("limits")),
+        ("must stay untouched", lambda k: k.startswith("negatives")),
+    ]
     for title, pick in groups:
         print(f"{title}")
         tot = {"cases": 0, "caught": 0, "secrets": 0, "harm": 0}

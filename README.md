@@ -47,6 +47,7 @@
 - **IDs are validated, not guessed.** Every ID with a check digit is verified, so order numbers and timestamps are left alone.
 - **Code stays readable.** `password: string`, `token = getToken()` and variable names aren't touched.
 - **Same value, same tag.** The AI can still tell values apart and refer back to them.
+- **Encoded values are caught too.** `john%40example.com`, `john&#64;example.com`, a typed `\u0040`, base64, and full-width or NBSP-spaced numbers (`＋９９８ ９０…`) are decoded, checked and replaced like plain text.
 - **Try it offline:** `aig scan < file.txt` prints what would be redacted, without sending anything.
 
 Names and other data no pattern can describe are caught by a local model in [aig Enterprise](#aig-enterprise).
@@ -178,6 +179,7 @@ aig is a prototype.
 - **Images and file uploads** aren't scanned. A screenshot of a secret is sent as is.
 - **Numbers written as words** ("one two three…") aren't detected.
 - **New formats:** a secret with no recognisable name or shape can pass through. Try `aig scan` on your own files to check.
+- **Values split on purpose** ("john@" in one field, "example.com" in the next) aren't joined back together.
 
 ## Uninstall
 

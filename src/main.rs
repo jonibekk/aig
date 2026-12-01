@@ -160,6 +160,23 @@ async fn main() {
     let result: Result<(), BoxErr> = match cmd {
         "scan" => {
             let guard = Guard::new(env::var("GUARD_KEY").unwrap_or_else(|_| "scan".into()).into_bytes());
+            // --content-type T: read stdin as a request body of that type (JSON,
+            // form, protobuf...) through the same path the proxy uses.
+            if let Some(ct) = args.iter().position(|a| a == "--content-type").and_then(|i| args.get(i + 1)) {
+                let mut input = Vec::new();
+                std::io::stdin().read_to_end(&mut input).expect("read stdin");
+                let summary = match body::mask_body(&guard, ct, &input) {
+                    body::Outcome::Scanned { body, stats, .. } => {
+                        use std::io::Write;
+                        std::io::stdout().write_all(body.as_deref().unwrap_or(&input)).expect("write stdout");
+                        if stats.is_empty() { "nothing".into() } else { fmt_stats(&stats) }
+                    }
+                    body::Outcome::Unscanned { format } => format!("not scanned ({format})"),
+                    body::Outcome::Blocked { reason } => format!("blocked: {reason}"),
+                };
+                eprintln!("\n[aiguard scan] masked: {summary}");
+                return;
+            }
             let mut input = String::new();
             std::io::stdin().read_to_string(&mut input).expect("read stdin");
             let mut stats = Stats::new();
@@ -203,7 +220,7 @@ async fn main() {
                       \x20 uninstall    remove everything, CA included\n\
                       \x20 stats reset  clear the caught counters\n\
                       \x20 telemetry    allow | block AI apps' analytics calls\n\n\
-                      advanced: run | detect [host..] | auto | icap | reverse | scan < file", env!("CARGO_PKG_VERSION"));
+                      advanced: run | detect [host..] | auto | icap | reverse | scan [--content-type T] < file", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         other => {

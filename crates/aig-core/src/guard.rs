@@ -8,6 +8,10 @@
 //!
 //! Speed: one RegexSet pass finds which detectors can match a string at all;
 //! only those run. Most strings in a request match none and cost one scan.
+//!
+//! Encoded values (`%40`, `&#64;`, a typed `\u0040`, full-width digits, base64)
+//! are decoded into a copy, scanned, and the encoded original is replaced
+//! (see decode.rs). That second scan runs only when something decoded.
 
 use hmac::{Hmac, Mac};
 use crate::ids::{Check, IDS};
@@ -83,6 +87,9 @@ pub struct Guard {
     member_expr: Regex,
 }
 
+/// 16+ base64 characters. JWTs and known keys are masked before this runs.
+const B64_RUN: &str = r"[A-Za-z0-9+/]{16,}={0,2}";
+
 const SKIP_KEYS: &[&str] = &[
     "signature", "id", "tool_use_id", "model", "type", "role",
     "media_type", "cache_control", "tools", "stop_sequences",
@@ -132,7 +139,11 @@ impl Guard {
         // so they skip the prefilter and always run.
         // The broad patterns together overflow the regex engine's default lazy-DFA
         // cache (10 MB) and it drops to its slow engine: give it room.
-        let set = regex::RegexSetBuilder::new(detectors.iter().map(|d| if d.label == "ADDRESS" { r"[^\s\S]" } else { d.re.as_str() }))
+        // The last pattern in the set is not a rule: it says whether the string
+        // has a base64 run at all, in the same pass.
+        let set = regex::RegexSetBuilder::new(
+            detectors.iter().map(|d| if d.label == "ADDRESS" { r"[^\s\S]" } else { d.re.as_str() }).chain([B64_RUN]),
+        )
             .dfa_size_limit(64 << 20)
             .build()
             .unwrap();
@@ -168,33 +179,34 @@ impl Guard {
             || v.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
     }
 
-    fn apply(&self, det: &Rule, c: &Captures) -> Option<String> {
+    /// What to mask in one match: the absolute byte range (the whole match, or
+    /// just the value of a `key=value` or a labelled ID) and its replacement.
+    fn apply(&self, det: &Rule, c: &Captures) -> Option<(usize, usize, String)> {
+        let whole = c.get(0).unwrap();
+        let all = |r: String| (whole.start(), whole.end(), r);
         match det.kind {
-            Kind::Secret(check) => check.map_or(true, |f| f(&c[0])).then(|| format!("[REDACTED:{}]", det.label)),
-            Kind::Tag => Some(self.tag(det.label, &c[0])),
+            Kind::Secret(check) => check.map_or(true, |f| f(&c[0])).then(|| all(format!("[REDACTED:{}]", det.label))),
+            Kind::Tag => Some(all(self.tag(det.label, &c[0]))),
             Kind::Id(check) => {
-                let whole = c.get(0).unwrap();
                 let v = c.name("v").unwrap_or(whole);
                 if !check.map_or(true, |f| f(v.as_str())) {
                     return None;
                 }
                 // Same ID, any formatting -> same tag.
                 let norm: String = v.as_str().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_uppercase();
-                let (a, b) = (v.start() - whole.start(), v.end() - whole.start());
-                Some(format!("{}{}{}", &c[0][..a], self.tag(det.label, &norm), &c[0][b..]))
+                Some((v.start(), v.end(), self.tag(det.label, &norm)))
             }
             Kind::Card => {
                 let d: String = c[0].chars().filter(|c| c.is_ascii_digit()).collect();
                 let uz = d.starts_with("8600") || d.starts_with("9860");
-                (luhn(&d) || uz).then(|| format!("[CARD:{} {}** **** {}]", &d[0..4], &d[4..6], &d[12..16]))
+                (luhn(&d) || uz).then(|| all(format!("[CARD:{} {}** **** {}]", &d[0..4], &d[4..6], &d[12..16])))
             }
             Kind::Assign => {
                 if self.looks_like_code(&c[3]) {
                     return None;
                 }
-                let whole = c.get(0).unwrap();
-                let rest_from = c.get(3).unwrap().end() - whole.start();
-                Some(format!("{}{}[REDACTED:{}]{}", &c[1], &c[2], det.label, &c[0][rest_from..]))
+                let v = c.get(3).unwrap();
+                Some((v.start(), v.end(), format!("[REDACTED:{}]", det.label)))
             }
         }
     }
@@ -205,9 +217,21 @@ impl Guard {
         self
     }
 
-    /// Mask one string: the rules, then any extra detectors.
+    /// Mask one string: the rules, the rules again on decoded copies (only if
+    /// something in it is encoded), then any extra detectors.
     pub fn redact_str(&self, s: &str, stats: &mut Stats) -> Option<String> {
-        let mut cur = self.redact_rules(s, stats);
+        let candidates = self.set.matches(s);
+        let mut cur = self.redact_rules_with(s, &candidates, stats);
+        if crate::decode::may_decode(s.as_bytes()) {
+            if let Some(n) = self.redact_encoded(cur.as_deref().unwrap_or(s), stats) {
+                cur = Some(n);
+            }
+        }
+        if candidates.matched(self.detectors.len()) {
+            if let Some(n) = self.redact_base64(cur.as_deref().unwrap_or(s), stats) {
+                cur = Some(n);
+            }
+        }
         for d in &self.extra {
             if let Some(n) = d.redact(cur.as_deref().unwrap_or(s), stats) {
                 cur = Some(n);
@@ -217,7 +241,10 @@ impl Guard {
     }
 
     fn redact_rules(&self, s: &str, stats: &mut Stats) -> Option<String> {
-        let candidates = self.set.matches(s);
+        self.redact_rules_with(s, &self.set.matches(s), stats)
+    }
+
+    fn redact_rules_with(&self, s: &str, candidates: &regex::SetMatches, stats: &mut Stats) -> Option<String> {
         let mut cur: Option<String> = None;
         for (i, det) in self.detectors.iter().enumerate() {
             if !candidates.matched(i) && det.label != "ADDRESS" {
@@ -228,9 +255,10 @@ impl Guard {
             let out = det
                 .re
                 .replace_all(text, |c: &Captures| match self.apply(det, c) {
-                    Some(r) => {
+                    Some((a, b, r)) => {
                         hits += 1;
-                        r
+                        let start = c.get(0).unwrap().start();
+                        format!("{}{}{}", &c[0][..a - start], r, &c[0][b - start..])
                     }
                     None => c[0].to_string(),
                 })
@@ -241,6 +269,114 @@ impl Guard {
             }
         }
         cur
+    }
+
+    /// Every match in `text`, as (start, end, replacement, label), without
+    /// overlaps: where two rules match the same text, the earlier rule wins,
+    /// as it does when the rules rewrite the text one after another.
+    fn spans(&self, text: &str) -> Vec<(usize, usize, String, &'static str)> {
+        let candidates = self.set.matches(text);
+        let mut out: Vec<(usize, usize, String, &'static str)> = Vec::new();
+        let mut taken: Vec<(usize, usize)> = Vec::new();
+        for (i, det) in self.detectors.iter().enumerate() {
+            if !candidates.matched(i) && det.label != "ADDRESS" {
+                continue;
+            }
+            for c in det.re.captures_iter(text) {
+                let m = c.get(0).unwrap();
+                if taken.iter().any(|&(a, b)| m.start() < b && a < m.end()) {
+                    continue;
+                }
+                if let Some((a, b, r)) = self.apply(det, &c) {
+                    taken.push((m.start(), m.end()));
+                    out.push((a, b, r, det.label));
+                }
+            }
+        }
+        out
+    }
+
+    /// `john%40example.com`, `&#64;`, a typed `\u0040`, full-width or
+    /// NBSP-spaced numbers: find matches in the decoded copy and replace the
+    /// encoded text they came from. Runs on text the plain pass already masked.
+    fn redact_encoded(&self, s: &str, stats: &mut Stats) -> Option<String> {
+        // Only the lines that hold a trigger byte, found with SIMD search.
+        let b = s.as_bytes();
+        let mut triggers = crate::decode::Triggers::new(b);
+        let mut out: Option<String> = None;
+        let mut at = 0;
+        let mut pos = 0;
+        while let Some(t) = triggers.next_from(pos) {
+            if !crate::decode::starts_encoded(s, t) {
+                pos = t + 1;
+                continue;
+            }
+            let start = memchr::memrchr(b'\n', &b[..t]).map_or(0, |p| p + 1);
+            let end = memchr::memchr(b'\n', &b[t..]).map_or(b.len(), |p| t + p + 1);
+            pos = end;
+            let Some(v) = crate::decode::view(&s[start..end]) else { continue };
+            let mut hits = self.spans(&v.text);
+            hits.sort_by_key(|h| h.0);
+            for (a, b, r, label) in hits {
+                let (x, y) = v.original(a, b);
+                let (x, y) = (start + x, start + y);
+                if x < at {
+                    continue;
+                }
+                let o = out.get_or_insert_with(|| String::with_capacity(s.len()));
+                o.push_str(&s[at..x]);
+                o.push_str(&r);
+                at = y;
+                *stats.entry(label).or_default() += 1;
+            }
+        }
+        let mut o = out?;
+        o.push_str(&s[at..]);
+        Some(o)
+    }
+
+    /// Base64 that decodes to readable text (`am9obkBleGFtcGxlLmNvbQ==` is
+    /// john@example.com, `dXNlcjpwYXNz` is user:pass): mask the decoded text and
+    /// encode it back, so the receiver still gets valid base64. Hashes, images
+    /// and machine tokens decode to binary and are dropped after a few bytes.
+    fn redact_base64(&self, s: &str, stats: &mut Stats) -> Option<String> {
+        use base64::{alphabet, engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig}, Engine};
+        const LENIENT: GeneralPurpose = GeneralPurpose::new(
+            &alphabet::STANDARD,
+            GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+        );
+        let readable = |b: &[u8]| std::str::from_utf8(b).is_ok_and(|t| !t.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')));
+        let mut out: Option<String> = None;
+        let mut at = 0;
+        for (start, end) in b64_runs(s.as_bytes()) {
+            let body = s[start..end].trim_end_matches('=');
+            if body.len() % 4 == 1 {
+                continue;
+            }
+            // A few bytes first: most runs are not text, and an image can be megabytes.
+            let head = &body[..body.len().min(24) / 4 * 4];
+            if !LENIENT.decode(head).is_ok_and(|b| readable(&b)) {
+                continue;
+            }
+            let Ok(raw) = LENIENT.decode(body) else { continue };
+            let Ok(text) = String::from_utf8(raw) else { continue };
+            if !readable(text.as_bytes()) {
+                continue;
+            }
+            let mut found = Stats::new();
+            let masked = self.redact_rules(&text, &mut found).or_else(|| self.redact_encoded(&text, &mut found));
+            let Some(masked) = masked else { continue };
+            for (k, n) in found {
+                *stats.entry(k).or_default() += n;
+            }
+            let o = out.get_or_insert_with(|| String::with_capacity(s.len()));
+            o.push_str(&s[at..start]);
+            o.push_str(&base64::engine::general_purpose::STANDARD.encode(masked));
+            at = end;
+        }
+        let mut o = out?;
+        o.push_str(&s[at..]);
+        Some(o)
     }
 
     pub fn walk(&self, v: &mut Value, stats: &mut Stats, scanned: &mut usize) {
@@ -284,6 +420,55 @@ impl Guard {
             _ => {}
         }
     }
+}
+
+/// Runs of 16+ base64 characters (plus up to two `=`), as byte ranges. Long
+/// identifiers (UserProfileSettingsController) are the common case in code
+/// and are skipped: base64 of real text nearly always has a digit, `+`, `/` or
+/// padding.
+///
+/// Speed: a run of 16 covers every 16th position, so only every 16th byte is
+/// read until one is a base64 character; then the run around it is measured.
+/// Text with a space or punctuation every few characters is mostly skipped.
+fn b64_runs(b: &[u8]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    const MIN: usize = 16;
+    const T: [bool; 256] = {
+        let mut t = [false; 256];
+        let mut c = 0;
+        while c < 256 {
+            t[c] = (c as u8).is_ascii_alphanumeric() || c == b'+' as usize || c == b'/' as usize;
+            c += 1;
+        }
+        t
+    };
+    // Invariant: b[i - 1] is not a base64 character (or i == 0).
+    let mut i = 0;
+    std::iter::from_fn(move || {
+        while i + MIN <= b.len() {
+            let probe = i + MIN - 1;
+            if !T[b[probe] as usize] {
+                i = probe + 1;
+                continue;
+            }
+            let mut start = probe;
+            while start > i && T[b[start - 1] as usize] {
+                start -= 1;
+            }
+            let mut end = probe + 1;
+            while end < b.len() && T[b[end] as usize] {
+                end += 1;
+            }
+            let mut pad = end;
+            while pad < b.len() && b[pad] == b'=' && pad - end < 2 {
+                pad += 1;
+            }
+            i = end + 1;
+            if end - start >= MIN && (pad > end || b[start..end].iter().any(|c| !c.is_ascii_alphabetic())) {
+                return Some((start, pad));
+            }
+        }
+        None
+    })
 }
 
 pub fn luhn(d: &str) -> bool {
@@ -383,6 +568,17 @@ mod tests {
         let out = g.redact_str(&input, &mut st).unwrap();
         assert_eq!(out, "[PERSON], DB_PASSWORD=[REDACTED:SECRET]");
         assert_eq!((st["PERSON"], st["SECRET"]), (1, 1));
+    }
+
+    #[test]
+    fn base64_runs() {
+        let runs = |t: &str| b64_runs(t.as_bytes()).map(|(a, b)| t[a..b].to_string()).collect::<Vec<_>>();
+        assert_eq!(runs("x am9obkBleGFtcGxlLmNvbQ== y"), ["am9obkBleGFtcGxlLmNvbQ=="]);
+        assert_eq!(runs("am9obkBleGFtcGxlLmNvbQ"), ["am9obkBleGFtcGxlLmNvbQ"]);
+        assert_eq!(runs("a.b UserProfileSettingsController c"), Vec::<String>::new(), "letters only");
+        assert_eq!(runs("abc1234567890123"), ["abc1234567890123"], "exactly 16");
+        assert_eq!(runs("abc123456789012"), Vec::<String>::new(), "15 is too short");
+        assert_eq!(runs("aaaa bbbb1234567890123456 cc dddd5678901234567890"), ["bbbb1234567890123456", "dddd5678901234567890"]);
     }
 
     #[test]

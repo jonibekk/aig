@@ -124,6 +124,7 @@ Run `GUARD_ICAP_LISTEN=0.0.0.0:1344 aig icap` on a server the firewall can reach
 - **Names and addresses aren't caught** (regex only). That's the job of the NER / small-model stage.
 - **Writes are only warned about, not blocked.** In reverse and MITM mode, the proxy warns when a model's Write/Edit carries a mask token. ICAP mode only sees requests (REQMOD), so it can't warn. Next step: buffer `tool_use` blocks and refuse those containing masks.
 - **Regex false positives**: 14-digit numbers starting with 1–6 look like a PINFL. Run `GUARD_MODE=audit` on real traffic first.
+- **Encoded values** (`%40`, `&#64;`, `\u0040`, base64, full-width digits, NBSP) are decoded into a copy and checked; the encoded original is replaced. A value deliberately split across fields or messages isn't reassembled. `aig scan --content-type application/json < body.json` runs a whole request body through the proxy's path.
 - **The MITM only handles `CONNECT`.** A plain-HTTP proxy request gets a 405. Tunnels to non-AI hosts go via the upstream `HTTPS_PROXY` if one is set.
 - **Web chat apps** (chatgpt.com, claude.ai) mostly send JSON and get scanned generically. WebSocket traffic and file uploads aren't inspected yet.
 - **Pinned apps** may refuse the aiguard CA. Test each one (Cursor, Copilot, desktop apps).
