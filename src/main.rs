@@ -33,7 +33,8 @@ fn load_key() -> Vec<u8> {
 fn build_shared(own_listen: Option<&str>) -> Shared {
     let mut b = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(10))
-        .http2_max_header_list_size(256 * 1024);
+        .http2_max_header_list_size(256 * 1024)
+        .redirect(reqwest::redirect::Policy::none());
     let proxy_env = env::var("HTTPS_PROXY").or_else(|_| env::var("https_proxy")).unwrap_or_default();
     if let Some(l) = own_listen {
         let port = l.rsplit(':').next().unwrap_or("");
